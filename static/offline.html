@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="id">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="theme-color" content="#0f766e" />
+		<title>Sedang Offline — Queue</title>
+		<style>
+			body {
+				margin: 0;
+				min-height: 100dvh;
+				display: grid;
+				place-items: center;
+				padding: 1.5rem;
+				background: #f8fafc;
+				color: #0f172a;
+				font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+			}
+			main {
+				max-width: 420px;
+				width: 100%;
+				background: #ffffff;
+				border: 1px solid #e2e8f0;
+				border-radius: 12px;
+				padding: 1.5rem;
+				text-align: center;
+				box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+			}
+			h1 {
+				margin: 0 0 0.5rem;
+				font-size: 1.35rem;
+			}
+			p {
+				margin: 0 0 1.25rem;
+				color: #475569;
+				line-height: 1.5;
+			}
+			button {
+				border: 0;
+				border-radius: 8px;
+				background: #0f766e;
+				color: #ffffff;
+				font-weight: 600;
+				font-size: 0.95rem;
+				padding: 0.65rem 1.2rem;
+				cursor: pointer;
+			}
+		</style>
+	</head>
+	<body>
+		<main>
+			<h1>Koneksi Internet Terputus</h1>
+			<p>
+				Queue membutuhkan koneksi internet untuk memverifikasi sesi dan memuat status antrian
+				terbaru. Periksa jaringan Anda lalu coba lagi.
+			</p>
+			<button type="button" onclick="window.location.reload()">Coba Lagi</button>
+		</main>
+	</body>
+</html>
