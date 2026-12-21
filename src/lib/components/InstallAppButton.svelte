@@ -1,9 +1,17 @@
 <script lang="ts">
+	import { Download } from '@lucide/svelte';
+
 	interface BeforeInstallPromptEvent extends Event {
 		readonly platforms: string[];
 		readonly userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 		prompt(): Promise<void>;
 	}
+
+	interface Props {
+		fullWidth?: boolean;
+	}
+
+	let { fullWidth = false }: Props = $props();
 
 	let deferredPrompt = $state<BeforeInstallPromptEvent | null>(null);
 	let installing = $state(false);
@@ -61,10 +69,18 @@
 {#if deferredPrompt && !installed}
 	<button
 		type="button"
-		class="btn btn-primary btn-compact"
+		class="btn btn-brand"
+		class:full-width={fullWidth}
 		disabled={installing}
 		onclick={handleInstall}
 	>
-		{installing ? 'Memasang...' : 'Pasang Aplikasi'}
+		<Download size={16} aria-hidden="true" />
+		<span>{installing ? 'Memasang...' : 'Pasang Aplikasi'}</span>
 	</button>
 {/if}
+
+<style>
+	.full-width {
+		width: 100%;
+	}
+</style>

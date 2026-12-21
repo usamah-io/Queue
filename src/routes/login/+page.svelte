@@ -1,5 +1,6 @@
 <script lang="ts">
 	import EnvNotice from '#lib/components/EnvNotice.svelte';
+	import { buildAuthCallbackUrl } from '#lib/auth/redirect.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -8,7 +9,10 @@
 	let clientError = $state<string | null>(null);
 
 	const activeError = $derived(clientError ?? data.errorMessage);
-	const canLogin = $derived(data.supabaseEnv.configured && Boolean(data.supabase) && !loading);
+	const googleDisabled = $derived(data.googleProviderEnabled === false);
+	const canLogin = $derived(
+		data.supabaseEnv.configured && Boolean(data.supabase) && !googleDisabled && !loading
+	);
 
 	async function handleGoogleLogin() {
 		if (!data.supabase) {
@@ -16,19 +20,21 @@
 			return;
 		}
 
+		if (googleDisabled) {
+			clientError = 'Provider Google belum diaktifkan di Supabase Dashboard.';
+			return;
+		}
+
 		loading = true;
 		clientError = null;
 
 		try {
-			const callbackUrl = new URL('/auth/callback', window.location.origin);
-			if (data.next && data.next !== '/dashboard') {
-				callbackUrl.searchParams.set('next', data.next);
-			}
+			const redirectTo = buildAuthCallbackUrl(window.location.origin, data.next);
 
 			const { error } = await data.supabase.auth.signInWithOAuth({
 				provider: 'google',
 				options: {
-					redirectTo: callbackUrl.toString()
+					redirectTo
 				}
 			});
 
@@ -60,6 +66,35 @@
 	</div>
 
 	<EnvNotice status={data.supabaseEnv} />
+
+	{#if data.supabaseEnv.configured && googleDisabled}
+		<aside class="notice notice-warn" role="alert">
+			<div class="notice-title">Provider Google belum diaktifkan di Supabase</div>
+			<p class="notice-body">
+				Koneksi ke proyek Supabase sudah benar, tetapi provider <strong>Google</strong> masih nonaktif
+				di pengaturan Auth Supabase Anda.
+			</p>
+			<ol class="notice-list">
+				<li>
+					Buat OAuth Client ID (<em>Web application</em>) di Google Cloud Console dengan
+					<strong>Authorized redirect URI</strong>:
+					{#if data.supabaseCallbackUrl}
+						<code>{data.supabaseCallbackUrl}</code>
+					{/if}
+				</li>
+				<li>
+					Buka <strong>Supabase Dashboard &rarr; Authentication &rarr; Sign In / Providers &rarr; Google</strong>,
+					aktifkan provider, masukkan <strong>Client ID</strong> dan <strong>Client Secret</strong>,
+					lalu klik <strong>Save</strong>.
+				</li>
+				<li>
+					Pastikan <code>http://localhost:5173/auth/callback</code> terdaftar di
+					<strong>Authentication &rarr; URL Configuration &rarr; Redirect URLs</strong>, lalu muat
+					ulang halaman ini.
+				</li>
+			</ol>
+		</aside>
+	{/if}
 
 	{#if activeError}
 		<div class="notice notice-error" role="alert">

@@ -16,6 +16,12 @@ export const variables = defineEnvVars({
 		schema: optionalEnvString,
 		description: 'Publishable key Supabase format baru (sb_publishable_...)'
 	},
+	PUBLIC_SITE_URL: {
+		public: true,
+		schema: optionalEnvString,
+		description:
+			'URL publik aplikasi untuk tautan dan QR check-in (contoh: https://queue.vercel.app); opsional, fallback ke origin saat ini'
+	},
 	SUPABASE_SECRET_KEY: {
 		public: false,
 		schema: optionalEnvString,

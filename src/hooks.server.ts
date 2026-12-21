@@ -1,6 +1,7 @@
 import { createServerClient } from '@supabase/ssr';
 import type { Handle } from '@sveltejs/kit/hooks';
 import { getSupabaseEnvStatus, getSupabasePublicCredentials } from '#lib/supabase/config.ts';
+import type { Database } from '#lib/types/database.ts';
 
 export const handle: Handle = async ({ event, resolve }) => {
 	const envStatus = getSupabaseEnvStatus();
@@ -9,7 +10,10 @@ export const handle: Handle = async ({ event, resolve }) => {
 	event.locals.supabaseEnv = envStatus;
 
 	if (credentials) {
-		event.locals.supabase = createServerClient(credentials.url, credentials.publishableKey, {
+		event.locals.supabase = createServerClient<Database>(
+			credentials.url,
+			credentials.publishableKey,
+			{
 			cookies: {
 				getAll: () => event.cookies.getAll(),
 				setAll: (cookiesToSet) => {
