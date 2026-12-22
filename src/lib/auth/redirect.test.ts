@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { buildAuthCallbackUrl, sanitizeRedirectPath } from './redirect.ts';
+import {
+	buildAuthCallbackUrl,
+	buildLoginErrorPath,
+	getOAuthCallbackForwardPath,
+	sanitizeRedirectPath
+} from './redirect.ts';
 
 describe('sanitizeRedirectPath', () => {
 	it('menerima path internal yang valid termasuk /e/<code>, query, dan hash', () => {
@@ -68,6 +73,56 @@ describe('buildAuthCallbackUrl', () => {
 		assert.equal(
 			buildAuthCallbackUrl('https://queue.vercel.app', '//evil.example'),
 			'https://queue.vercel.app/auth/callback'
+		);
+	});
+});
+
+describe('getOAuthCallbackForwardPath', () => {
+	it('meneruskan parameter ?code= dan seluruh query ke /auth/callback', () => {
+		assert.equal(
+			getOAuthCallbackForwardPath(new URL('https://queue.vercel.app/?code=abc123')),
+			'/auth/callback?code=abc123'
+		);
+		assert.equal(
+			getOAuthCallbackForwardPath(
+				new URL('https://queue.vercel.app/?code=abc123&next=%2Fe%2FK7M9P2')
+			),
+			'/auth/callback?code=abc123&next=%2Fe%2FK7M9P2'
+		);
+		assert.equal(
+			getOAuthCallbackForwardPath(new URL('https://queue.vercel.app/?code=')),
+			'/auth/callback?code='
+		);
+	});
+
+	it('meneruskan error OAuth nyasar dari penyedia ke /auth/callback', () => {
+		assert.equal(
+			getOAuthCallbackForwardPath(
+				new URL('https://queue.vercel.app/?error=access_denied&error_code=401')
+			),
+			'/auth/callback?error=access_denied&error_code=401'
+		);
+	});
+
+	it('mengembalikan null untuk kunjungan normal ke beranda', () => {
+		assert.equal(getOAuthCallbackForwardPath(new URL('https://queue.vercel.app/')), null);
+		assert.equal(getOAuthCallbackForwardPath(new URL('https://queue.vercel.app/?ref=qr')), null);
+	});
+});
+
+describe('buildLoginErrorPath', () => {
+	it('menyertakan kode error dan mempertahankan next internal yang aman', () => {
+		assert.equal(
+			buildLoginErrorPath('auth_callback_failed', '/e/K7M9P2'),
+			'/login?error=auth_callback_failed&next=%2Fe%2FK7M9P2'
+		);
+		assert.equal(
+			buildLoginErrorPath('auth_callback_failed', '/dashboard'),
+			'/login?error=auth_callback_failed'
+		);
+		assert.equal(
+			buildLoginErrorPath('auth_callback_failed', 'https://evil.example'),
+			'/login?error=auth_callback_failed'
 		);
 	});
 });

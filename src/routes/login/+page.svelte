@@ -56,7 +56,7 @@
 	<title>Masuk — Queue</title>
 </svelte:head>
 
-<section class="card card-centered stack">
+<section class="card card-centered login-card stack">
 	<div class="stack" style="gap: 0.45rem;">
 		<h1>Masuk ke Queue</h1>
 		<p class="muted">
@@ -98,7 +98,8 @@
 
 	{#if activeError}
 		<div class="notice notice-error" role="alert">
-			{activeError}
+			<div class="notice-title">Proses masuk belum berhasil</div>
+			<p>{activeError}</p>
 		</div>
 	{/if}
 
@@ -121,10 +122,27 @@
 				d="M12 4.77c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.62l4 3.1c.94-2.84 3.59-4.95 6.71-4.95Z"
 			/>
 		</svg>
-		<span>{loading ? 'Mengarahkan ke Google...' : 'Masuk dengan Google'}</span>
+		<span>
+			{#if loading}
+				Mengarahkan ke Google...
+			{:else if activeError}
+				Coba masuk lagi
+			{:else}
+				Masuk dengan Google
+			{/if}
+		</span>
 	</button>
 
 	<p class="muted" style="font-size: 0.84rem;">
 		Hanya nama dan email akun Google yang digunakan untuk mengidentifikasi sesi Anda.
 	</p>
 </section>
+
+<style>
+	@media (max-width: 639px) {
+		.login-card {
+			margin: var(--space-3) auto;
+			padding: var(--space-5);
+		}
+	}
+</style>

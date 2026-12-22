@@ -962,8 +962,8 @@
 		display: flex;
 		align-items: flex-start;
 		gap: var(--space-4);
-		flex: 1;
-		min-width: 240px;
+		flex: 1 1 200px;
+		min-width: 0;
 	}
 
 	.turn-banner-icon {
@@ -998,7 +998,7 @@
 	.participant-bento {
 		display: grid;
 		gap: var(--space-5);
-		grid-template-columns: 1fr;
+		grid-template-columns: minmax(0, 1fr);
 		align-items: start;
 	}
 
@@ -1047,7 +1047,7 @@
 
 	.ticket-meta-grid {
 		display: grid;
-		grid-template-columns: 1fr;
+		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-3);
 	}
 

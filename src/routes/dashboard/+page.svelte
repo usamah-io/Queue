@@ -141,9 +141,9 @@
 <section class="dashboard-stack">
 	<!-- Header sambutan & aksi cepat -->
 	<header class="dash-header">
-		<div class="stack-xs">
+		<div class="dash-greeting stack-xs">
 			<h1>Halo, {data.profile.name}</h1>
-			<p class="muted">{data.profile.email}</p>
+			<p class="muted dash-email">{data.profile.email}</p>
 		</div>
 
 		<button type="button" class="btn btn-primary" onclick={openCreateModal}>
@@ -393,6 +393,21 @@
 		flex-wrap: wrap;
 	}
 
+	.dash-greeting {
+		min-width: 0;
+		max-width: 100%;
+		flex: 1 1 220px;
+	}
+
+	.dash-email {
+		overflow-wrap: anywhere;
+		word-break: break-word;
+	}
+
+	#antrian-saya {
+		scroll-margin-top: 84px;
+	}
+
 	.section-sub {
 		font-size: var(--text-sm);
 	}
@@ -401,7 +416,7 @@
 	.bento-grid {
 		display: grid;
 		gap: var(--space-4);
-		grid-template-columns: 1fr;
+		grid-template-columns: minmax(0, 1fr);
 	}
 
 	@media (min-width: 640px) {
@@ -626,7 +641,7 @@
 	.entries-grid {
 		display: grid;
 		gap: var(--space-4);
-		grid-template-columns: 1fr;
+		grid-template-columns: minmax(0, 1fr);
 	}
 
 	@media (min-width: 720px) {

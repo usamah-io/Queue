@@ -64,3 +64,34 @@ export function buildAuthCallbackUrl(
 
 	return callbackUrl.toString();
 }
+
+/**
+ * Jika halaman beranda (`/`) menerima parameter OAuth nyasar seperti `?code=...`
+ * (atau error OAuth dari penyedia), teruskan ke `/auth/callback` dengan query yang sama.
+ */
+export function getOAuthCallbackForwardPath(url: URL): string | null {
+	const hasCode = url.searchParams.has('code');
+	const hasOAuthError =
+		url.searchParams.has('error') &&
+		(url.searchParams.has('error_code') || url.searchParams.has('error_description'));
+
+	if (!hasCode && !hasOAuthError) {
+		return null;
+	}
+
+	return `/auth/callback${url.search}`;
+}
+
+/**
+ * Membentuk path `/login` dengan kode error dan tetap mempertahankan tujuan `next` internal yang aman.
+ */
+export function buildLoginErrorPath(errorCode: string, next?: string | null): string {
+	const params = new URLSearchParams({ error: errorCode });
+	const safeNext = sanitizeRedirectPath(next, '/dashboard');
+
+	if (safeNext !== '/dashboard') {
+		params.set('next', safeNext);
+	}
+
+	return `/login?${params.toString()}`;
+}

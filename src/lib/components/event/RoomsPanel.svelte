@@ -278,7 +278,7 @@
 									/>
 								</div>
 
-								<div class="field" style="flex: 1.4; min-width: 240px;">
+								<div class="field" style="flex: 1.4; min-width: min(240px, 100%);">
 									<label class="field-label" for="edit-room-link-{room.id}">
 										Link Rapat Default (Opsional)
 									</label>
@@ -407,7 +407,7 @@
 	.add-room-form {
 		display: grid;
 		gap: var(--space-3);
-		grid-template-columns: 1fr;
+		grid-template-columns: minmax(0, 1fr);
 	}
 
 	@media (min-width: 720px) {

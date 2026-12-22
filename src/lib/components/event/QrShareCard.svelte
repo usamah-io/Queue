@@ -234,7 +234,7 @@
 	.qr-layout {
 		display: grid;
 		gap: var(--space-5);
-		grid-template-columns: 1fr;
+		grid-template-columns: minmax(0, 1fr);
 		align-items: center;
 	}
 
@@ -271,6 +271,11 @@
 		border-radius: 14px;
 	}
 
+	.qr-details {
+		min-width: 0;
+		max-width: 100%;
+	}
+
 	.detail-box {
 		background: var(--color-canvas);
 		border: 1px solid var(--color-border);
@@ -279,6 +284,8 @@
 		display: flex;
 		flex-direction: column;
 		gap: 0.35rem;
+		min-width: 0;
+		max-width: 100%;
 	}
 
 	.detail-label {

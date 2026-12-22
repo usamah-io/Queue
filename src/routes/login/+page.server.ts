@@ -6,10 +6,11 @@ import { getSupabasePublicCredentials } from '#lib/supabase/config.ts';
 const ERROR_MESSAGES: Record<string, string> = {
 	env_not_configured:
 		'Konfigurasi Supabase belum diisi. Lengkapi file .env terlebih dahulu sebelum masuk.',
-	oauth_denied: 'Proses login Google dibatalkan atau akses tidak disetujui.',
-	missing_code: 'Kode otorisasi dari Google tidak ditemukan. Silakan coba masuk kembali.',
+	oauth_denied:
+		'Proses masuk dengan Google dibatalkan atau akses tidak disetujui. Silakan coba masuk lagi.',
+	missing_code: 'Kode otorisasi dari Google tidak ditemukan. Silakan coba masuk lagi.',
 	auth_callback_failed:
-		'Gagal menukar kode otorisasi menjadi sesi. Periksa pengaturan Redirect URL dan provider Google di Supabase.'
+		'Sesi masuk tidak dapat diselesaikan karena kode otorisasi sudah kedaluwarsa atau pengalihan belum cocok. Silakan coba masuk lagi.'
 };
 
 interface AuthSettingsResponse {

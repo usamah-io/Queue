@@ -1,11 +1,11 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { afterNavigate, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import {
 		CalendarDays,
 		House,
 		LayoutGrid,
-		LogIn,
 		LogOut,
 		ShieldCheck,
 		Ticket,
@@ -25,7 +25,77 @@
 	let { userSummary, managedEvents, participantCount, children }: Props = $props();
 
 	const pathname = $derived(page.url.pathname);
+	let currentHash = $state('');
+
+	$effect(() => {
+		currentHash = page.url.hash;
+	});
+
+	$effect(() => {
+		if (typeof window === 'undefined') return;
+		const syncHash = () => {
+			currentHash = window.location.hash;
+		};
+		syncHash();
+		window.addEventListener('hashchange', syncHash);
+		return () => {
+			window.removeEventListener('hashchange', syncHash);
+		};
+	});
+
+	afterNavigate(({ to }) => {
+		if (typeof window === 'undefined') return;
+		const nextHash = to?.url.hash ?? window.location.hash;
+		currentHash = nextHash;
+
+		if (to?.url.pathname === '/dashboard' && nextHash === '#antrian-saya') {
+			requestAnimationFrame(() => {
+				document
+					.getElementById('antrian-saya')
+					?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+			});
+		}
+	});
+
 	const isAuthenticated = $derived(Boolean(userSummary));
+	const isDashboardActive = $derived(
+		pathname === '/dashboard' && currentHash !== '#antrian-saya'
+	);
+	const isAcaraActive = $derived(pathname.startsWith('/events/'));
+	const isAntrianActive = $derived(
+		pathname.startsWith('/e/') || (pathname === '/dashboard' && currentHash === '#antrian-saya')
+	);
+	const isBerandaActive = $derived(pathname === '/');
+
+	function handleDashboardNavClick(event: MouseEvent) {
+		if (pathname !== '/dashboard' || typeof window === 'undefined') return;
+		event.preventDefault();
+		if (window.location.hash) {
+			try {
+				replaceState('/dashboard', page.state);
+			} catch {
+				window.history.replaceState(window.history.state, '', '/dashboard');
+			}
+		}
+		currentHash = '';
+		window.scrollTo({ top: 0, behavior: 'smooth' });
+	}
+
+	function handleAntrianNavClick(event: MouseEvent) {
+		if (pathname !== '/dashboard' || typeof window === 'undefined') return;
+		event.preventDefault();
+		if (window.location.hash !== '#antrian-saya') {
+			try {
+				replaceState('/dashboard#antrian-saya', page.state);
+			} catch {
+				window.history.replaceState(window.history.state, '', '/dashboard#antrian-saya');
+			}
+		}
+		currentHash = '#antrian-saya';
+		document
+			.getElementById('antrian-saya')
+			?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+	}
 	const activeEventId = $derived(
 		pathname.startsWith('/events/') ? pathname.split('/')[2] ?? null : null
 	);
@@ -79,7 +149,8 @@
 					<a
 						class="side-link"
 						href="/dashboard"
-						aria-current={pathname === '/dashboard' ? 'page' : undefined}
+						aria-current={isDashboardActive ? 'page' : undefined}
+						onclick={handleDashboardNavClick}
 					>
 						<LayoutGrid size={18} aria-hidden="true" />
 						<span>Dashboard</span>
@@ -88,6 +159,8 @@
 					<a
 						class="side-link"
 						href="/dashboard#antrian-saya"
+						aria-current={isAntrianActive ? 'page' : undefined}
+						onclick={handleAntrianNavClick}
 					>
 						<Ticket size={18} aria-hidden="true" />
 						<span>Antrian Saya</span>
@@ -96,7 +169,7 @@
 						{/if}
 					</a>
 
-					<a class="side-link" href="/" aria-current={pathname === '/' ? 'page' : undefined}>
+					<a class="side-link" href="/" aria-current={isBerandaActive ? 'page' : undefined}>
 						<House size={18} aria-hidden="true" />
 						<span>Beranda</span>
 					</a>
@@ -168,7 +241,7 @@
 				</a>
 
 				<div class="mobile-header-actions">
-					<InstallAppButton />
+					<InstallAppButton compactOnMobile />
 					<button
 						type="button"
 						class="profile-trigger"
@@ -203,7 +276,8 @@
 			<a
 				class="bottom-tab"
 				href="/dashboard"
-				aria-current={pathname === '/dashboard' ? 'page' : undefined}
+				aria-current={isDashboardActive ? 'page' : undefined}
+				onclick={handleDashboardNavClick}
 			>
 				<LayoutGrid size={20} aria-hidden="true" />
 				<span>Dashboard</span>
@@ -213,7 +287,7 @@
 				<a
 					class="bottom-tab"
 					href="/events/{primaryManagedEvent.id}"
-					aria-current={pathname.startsWith('/events/') ? 'page' : undefined}
+					aria-current={isAcaraActive ? 'page' : undefined}
 				>
 					<CalendarDays size={20} aria-hidden="true" />
 					<span>Acara</span>
@@ -223,13 +297,14 @@
 			<a
 				class="bottom-tab"
 				href="/dashboard#antrian-saya"
-				aria-current={pathname.startsWith('/e/') ? 'page' : undefined}
+				aria-current={isAntrianActive ? 'page' : undefined}
+				onclick={handleAntrianNavClick}
 			>
 				<Ticket size={20} aria-hidden="true" />
 				<span>Antrian</span>
 			</a>
 
-			<a class="bottom-tab" href="/" aria-current={pathname === '/' ? 'page' : undefined}>
+			<a class="bottom-tab" href="/" aria-current={isBerandaActive ? 'page' : undefined}>
 				<House size={20} aria-hidden="true" />
 				<span>Beranda</span>
 			</a>
@@ -316,26 +391,14 @@
 	<div class="public-shell">
 		<header class="public-header">
 			<div class="public-header-inner">
-				<a class="brand" href="/">
+				<a class="brand" href="/" aria-label="Queue — Beranda">
 					<span class="brand-mark" aria-hidden="true">Q</span>
 					<strong>Queue</strong>
 				</a>
 
-				<nav class="row" aria-label="Navigasi publik">
-					<a class="btn btn-soft" href="/" aria-current={pathname === '/' ? 'page' : undefined}>
-						<House size={16} aria-hidden="true" />
-						<span>Beranda</span>
-					</a>
-					<a
-						class="btn btn-primary"
-						href="/login"
-						aria-current={pathname === '/login' ? 'page' : undefined}
-					>
-						<LogIn size={16} aria-hidden="true" />
-						<span>Masuk</span>
-					</a>
-					<InstallAppButton />
-				</nav>
+				<div class="public-header-actions">
+					<InstallAppButton compactOnMobile />
+				</div>
 			</div>
 		</header>
 
@@ -354,6 +417,8 @@
 		font-size: 1.05rem;
 		color: var(--color-ink);
 		min-height: var(--touch-min);
+		white-space: nowrap;
+		flex-shrink: 0;
 	}
 
 	.brand-mark {
@@ -384,12 +449,18 @@
 
 	/* Public shell (belum login) */
 	.public-shell {
+		width: 100%;
+		max-width: 100%;
 		min-height: 100dvh;
 		display: flex;
 		flex-direction: column;
+		overflow-x: clip;
 	}
 
 	.public-header {
+		position: sticky;
+		top: 0;
+		z-index: 20;
 		background: var(--color-surface);
 		border-bottom: 1px solid var(--color-border);
 	}
@@ -397,27 +468,37 @@
 	.public-header-inner {
 		max-width: var(--content-max-width);
 		margin: 0 auto;
-		padding: 0.75rem 1.25rem;
+		padding: 0.65rem 1rem;
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 1rem;
-		flex-wrap: wrap;
+		gap: 0.75rem;
+		flex-wrap: nowrap;
+	}
+
+	.public-header-actions {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		flex-shrink: 0;
 	}
 
 	.public-main {
 		width: 100%;
 		max-width: var(--content-max-width);
 		margin: 0 auto;
-		padding: 1.5rem 1.25rem 3rem;
+		padding: 1.15rem 1rem calc(2rem + env(safe-area-inset-bottom, 0px));
 		flex: 1;
 	}
 
 	/* Authenticated shell (mobile-first) */
 	.authed-shell {
+		width: 100%;
+		max-width: 100%;
 		min-height: 100dvh;
 		display: flex;
 		flex-direction: column;
+		overflow-x: clip;
 	}
 
 	.sidebar {
@@ -432,6 +513,7 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 0.75rem;
+		flex-wrap: nowrap;
 		padding: 0.65rem 1rem;
 		background: var(--color-surface);
 		border-bottom: 1px solid var(--color-border);
@@ -441,6 +523,8 @@
 		display: flex;
 		align-items: center;
 		gap: 0.5rem;
+		flex-wrap: nowrap;
+		flex-shrink: 0;
 	}
 
 	.profile-trigger {
@@ -456,6 +540,8 @@
 		color: var(--color-ink);
 		font-size: var(--text-sm);
 		font-weight: 600;
+		white-space: nowrap;
+		flex-shrink: 0;
 		cursor: pointer;
 		transition: background-color 140ms ease;
 	}
@@ -595,6 +681,8 @@
 
 	.workspace-column {
 		flex: 1;
+		width: 100%;
+		max-width: 100%;
 		min-width: 0;
 		display: flex;
 		flex-direction: column;
@@ -603,8 +691,9 @@
 	.workspace-main {
 		width: 100%;
 		max-width: var(--content-max-width);
+		min-width: 0;
 		margin: 0 auto;
-		padding: 1.25rem 1rem calc(var(--bottom-bar-height) + 1.75rem);
+		padding: 1.25rem 1rem calc(var(--bottom-bar-height) + 1.75rem + env(safe-area-inset-bottom, 0px));
 		flex: 1;
 	}
 
@@ -615,33 +704,43 @@
 		right: 0;
 		bottom: 0;
 		z-index: 30;
-		height: var(--bottom-bar-height);
+		width: 100%;
+		max-width: 100vw;
+		min-height: calc(var(--bottom-bar-height) + env(safe-area-inset-bottom, 0px));
 		background: var(--color-surface);
 		border-top: 1px solid var(--color-border);
-		padding: 0.35rem 0.5rem env(safe-area-inset-bottom, 0px);
+		padding: 0.35rem 0.4rem calc(0.35rem + env(safe-area-inset-bottom, 0px));
 		display: flex;
 		align-items: center;
 		justify-content: space-around;
-		gap: 0.25rem;
+		gap: 0.2rem;
 	}
 
 	.bottom-tab {
-		flex: 1;
+		flex: 1 1 0;
+		min-width: 0;
 		min-height: var(--touch-min);
-		min-width: var(--touch-min);
 		display: flex;
 		flex-direction: column;
 		align-items: center;
 		justify-content: center;
 		gap: 0.2rem;
-		padding: 0.35rem 0.5rem;
+		padding: 0.35rem 0.25rem;
 		border-radius: 14px;
 		font-size: 0.74rem;
 		font-weight: 600;
 		color: var(--color-ink-muted);
+		overflow: hidden;
 		transition:
 			background-color 140ms ease,
 			color 140ms ease;
+	}
+
+	.bottom-tab span {
+		max-width: 100%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 
 	.bottom-tab[aria-current='page'] {
@@ -651,6 +750,15 @@
 
 	/* Desktop layout (>= 900px): sidebar kiri + konten utama lega */
 	@media (min-width: 900px) {
+		.public-header-inner {
+			padding: 0.75rem 1.25rem;
+			gap: 1rem;
+		}
+
+		.public-main {
+			padding: 1.5rem 1.25rem 3rem;
+		}
+
 		.authed-shell {
 			flex-direction: row;
 		}

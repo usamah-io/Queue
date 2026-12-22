@@ -488,7 +488,7 @@
 	.overview-bento {
 		display: grid;
 		gap: var(--space-5);
-		grid-template-columns: 1fr;
+		grid-template-columns: minmax(0, 1fr);
 		align-items: start;
 	}
 
@@ -555,7 +555,7 @@
 	.stats-grid {
 		display: grid;
 		gap: var(--space-3);
-		grid-template-columns: 1fr;
+		grid-template-columns: minmax(0, 1fr);
 	}
 
 	@media (min-width: 560px) {

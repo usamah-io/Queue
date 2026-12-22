@@ -66,12 +66,12 @@ Jika `.env` belum diisi, aplikasi tetap bisa dibuka tanpa crash dan akan menampi
 
 ## Daftar URL yang Harus Didaftarkan (Supabase & Google)
 
-Ganti `<project-ref>` dengan Project Ref Supabase Anda dan `<domain-vercel-anda>` dengan domain produksi Vercel Anda (mis. `queue-oprec.vercel.app`).
+Ganti `<project-ref>` dengan Project Ref Supabase Anda dan `<domain>` dengan domain produksi final Vercel Anda (mis. `queue-oprec.vercel.app`).
 
 ### 1. Google Cloud Console (`APIs & Services -> Credentials -> OAuth 2.0 Client ID`)
 - **Authorized JavaScript origins:**
   - `http://localhost:5173` *(saat pengembangan lokal)*
-  - `https://<domain-vercel-anda>`
+  - `https://<domain>`
 - **Authorized redirect URIs:**
   - `https://<project-ref>.supabase.co/auth/v1/callback`
 
@@ -81,11 +81,10 @@ Ganti `<project-ref>` dengan Project Ref Supabase Anda dan `<domain-vercel-anda>
 ### 3. Supabase Dashboard (`Authentication -> URL Configuration`)
 - **Site URL:**
   - Lokal: `http://localhost:5173`
-  - Produksi: `https://<domain-vercel-anda>`
+  - Produksi: `https://<domain>` *(domain produksi final, bukan alamat `*-projects.vercel.app`)*
 - **Redirect URLs:**
-  - `http://localhost:5173/auth/callback`
-  - `https://<domain-vercel-anda>/auth/callback`
-  - *(Opsional bila memakai Vercel Preview deployments)*: `https://*-<tim-atau-akun-vercel>.vercel.app/auth/callback`
+  - `https://<domain>/**`
+  - `http://localhost:5173/**`
 
 ### 4. Supabase Dashboard (`Database -> Publications -> supabase_realtime`)
 - Pastikan hanya tabel `public.queue_entries` yang aktif pada publication `supabase_realtime` (`entry_links` dan `profiles` sengaja tidak dipublikasikan).
@@ -103,14 +102,33 @@ Proyek ini sudah dikonfigurasi menggunakan `@sveltejs/adapter-vercel` di `vite.c
 4. Di **Project Settings -> Environment Variables**, tambahkan keempat variabel berikut untuk environment **Production** (dan **Preview** bila diperlukan):
    - `PUBLIC_SUPABASE_URL`
    - `PUBLIC_SUPABASE_PUBLISHABLE_KEY`
-   - `PUBLIC_SITE_URL` = `https://<domain-vercel-anda>` *(tanpa garis miring di akhir)*
+   - `PUBLIC_SITE_URL` = `https://<domain>` *(tanpa garis miring `/` di akhir)*
    - `SUPABASE_SECRET_KEY`
-5. Klik **Deploy** dan tunggu hingga domain produksi aktif.
-6. Daftarkan `https://<domain-vercel-anda>/auth/callback` pada **Supabase Dashboard -> Authentication -> URL Configuration -> Redirect URLs**, perbarui **Site URL** ke `https://<domain-vercel-anda>`, dan pastikan `https://<domain-vercel-anda>` ada di **Authorized JavaScript origins** Google Cloud Console.
+5. Klik **Deploy** dan tunggu hingga domain produksi final aktif.
+6. Lakukan pengaturan Auth pasca-deploy pada bagian di bawah.
 7. Verifikasi pasca-deploy:
-   - Buka `https://<domain-vercel-anda>/api/health` → harus mengembalikan `{"ok":true}` dengan header `Cache-Control: no-store`.
-   - Buka `/events/<id>` → tab **Ringkasan** → pastikan tautan dan QR check-in sudah memuat `https://<domain-vercel-anda>/e/<KODE>`, bukan `localhost`.
+   - Buka `https://<domain>/api/health` → harus mengembalikan `{"ok":true}` dengan header `Cache-Control: no-store`.
+   - Buka `/events/<id>` → tab **Ringkasan** → pastikan tautan dan QR check-in sudah memuat `https://<domain>/e/<KODE>`, bukan `localhost`.
    - Pastikan Service Worker (`src/service-worker/index.ts`) hanya meng-cache app shell immutable dan aset statis (`favicon.svg`, ikon PNG, `manifest.webmanifest`, `offline.html`), sementara seluruh request ke Supabase (`/auth/v1`, `/rest/v1`, `/realtime/v1`, `/storage/v1`, domain `*.supabase.co`/`PUBLIC_SUPABASE_URL`), `/api/*`, `/auth/*`, `/__data.json`, dan navigasi HTML selalu **network-only**.
+
+## Pengaturan Auth setelah deploy
+
+Setelah domain produksi final aktif di Vercel (misalnya `https://queue-anda.vercel.app` atau custom domain), selaraskan tiga pengaturan berikut agar login Google tidak nyasar ke halaman beranda atau gagal menukar kode sesi:
+
+1. **Site URL di Supabase (`Authentication -> URL Configuration`):**
+   - Isi dengan **domain produksi final** Anda (contoh: `https://queue-anda.vercel.app`).
+   - **Jangan** mengisi alamat deployment preview/tim Vercel yang berakhiran `-projects.vercel.app`, karena URL tersebut berubah/terkunci akses preview dan menyebabkan pengalihan OAuth tidak cocok.
+2. **Redirect URLs di Supabase (`Authentication -> URL Configuration`):**
+   - Tambahkan kedua pola wildcard berikut:
+     - `https://<domain>/**` *(ganti `<domain>` dengan domain produksi final)*
+     - `http://localhost:5173/**` *(untuk pengembangan lokal)*
+3. **`PUBLIC_SITE_URL` di Vercel (`Project Settings -> Environment Variables`):**
+   - Isi dengan domain produksi final **tanpa garis miring (`/`) di akhir**, contoh: `https://queue-anda.vercel.app` (bukan `https://queue-anda.vercel.app/`).
+   - Setelah mengubah environment variable, jalankan **Redeploy** agar nilai terbaru masuk ke build produksi.
+4. **Authorized JavaScript origins di Google Cloud Console:**
+   - Pastikan `https://<domain>` (tanpa garis miring) dan `http://localhost:5173` terdaftar pada OAuth Client ID Anda, sedangkan **Authorized redirect URIs** tetap mengarah ke `https://<project-ref>.supabase.co/auth/v1/callback`.
+
+> **Pengaman bawaan aplikasi:** bila karena satu dan lain hal pengalihan OAuth masih mendarat di `/?code=...`, halaman beranda otomatis meneruskannya ke `/auth/callback` dengan parameter yang sama. Jika penukaran kode tetap gagal, pengguna diarahkan ke `/login` dengan pesan ramah dan tombol **Coba masuk lagi** (tidak pernah layar kosong).
 
 ## Dokumentasi Terkait
 

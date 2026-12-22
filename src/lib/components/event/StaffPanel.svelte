@@ -295,7 +295,7 @@
 	.add-staff-form {
 		display: grid;
 		gap: var(--space-3);
-		grid-template-columns: 1fr;
+		grid-template-columns: minmax(0, 1fr);
 		align-items: end;
 	}
 
