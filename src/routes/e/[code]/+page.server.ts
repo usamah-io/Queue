@@ -20,7 +20,13 @@ function readAccountLabel(metadata: Record<string, unknown> | undefined): string
 	return 'Akun Google Anda';
 }
 
-export const load: PageServerLoad = async ({ locals, params }) => {
+function pickSingle<T>(value: T | T[] | null | undefined): T | null {
+	if (!value) return null;
+	return Array.isArray(value) ? (value[0] ?? null) : value;
+}
+
+export const load: PageServerLoad = async ({ locals, params, depends }) => {
+	depends('app:participant-event');
 	const normalizedCode = params.code.trim().toUpperCase();
 
 	if (!locals.supabase) {
@@ -39,15 +45,22 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 		};
 	}
 
-	const { data: lookupRows, error: lookupErr } = await locals.supabase.rpc('get_event_by_code', {
-		event_code: normalizedCode
-	});
+	const supabase = locals.supabase;
+	locals.timing.addSupabaseCalls(1);
 
-	if (lookupErr) {
+	// Gelombang 1 paralel: lookup kode acara + validasi sesi lokal (getClaims) bersamaan
+	const [lookupRes, sessionRes] = await Promise.all([
+		locals.timing.measure('event_lookup', 'get_event_by_code', async () =>
+			supabase.rpc('get_event_by_code', { event_code: normalizedCode })
+		),
+		locals.safeGetSession()
+	]);
+
+	if (lookupRes.error) {
 		return {
 			code: normalizedCode,
 			event: null as PublicEventLookup | null,
-			lookupError: formatSupabaseError(lookupErr, 'Gagal memeriksa kode acara.'),
+			lookupError: formatSupabaseError(lookupRes.error, 'Gagal memeriksa kode acara.'),
 			currentUserId: null as string | null,
 			accountLabel: null as string | null,
 			accountEmail: null as string | null,
@@ -59,8 +72,8 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 		};
 	}
 
-	const eventInfo: PublicEventLookup | null = lookupRows?.[0] ?? null;
-	const { user } = await locals.safeGetSession();
+	const eventInfo: PublicEventLookup | null = lookupRes.data?.[0] ?? null;
+	const user = sessionRes.user;
 
 	if (!eventInfo || !user) {
 		return {
@@ -78,42 +91,60 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 		};
 	}
 
-	const [entriesRes, roomsRes, staffRes] = await Promise.all([
-		locals.supabase
-			.from('queue_entries')
-			.select(
-				'id, event_id, user_id, number, display_name, status, room_id, checked_in_at, called_at, started_at, finished_at'
-			)
-			.eq('event_id', eventInfo.id)
-			.order('number', { ascending: true }),
-		locals.supabase
-			.from('rooms')
-			.select('id, name')
-			.eq('event_id', eventInfo.id)
-			.order('name', { ascending: true }),
-		locals.supabase
-			.from('event_members')
-			.select('role')
-			.eq('event_id', eventInfo.id)
-			.eq('user_id', user.id)
-			.maybeSingle()
-	]);
+	locals.timing.addSupabaseCalls(3);
 
-	const allEntries = entriesRes.error ? [] : (entriesRes.data ?? []);
-	const myEntry = allEntries.find((entry) => entry.user_id === user.id) ?? null;
+	// Gelombang 2 paralel: muat daftar antrian (+ entry_links yang tetap terisolasi RLS), ruang, dan cek staf sekaligus
+	const [entriesRes, roomsRes, staffRes] = await locals.timing.measure(
+		'participant_db',
+		'3 queries (1 wave)',
+		() =>
+			Promise.all([
+				supabase
+					.from('queue_entries')
+					.select(
+						'id, event_id, user_id, number, display_name, status, room_id, checked_in_at, called_at, started_at, finished_at, entry_links(meet_link)'
+					)
+					.eq('event_id', eventInfo.id)
+					.order('number', { ascending: true }),
+				supabase
+					.from('rooms')
+					.select('id, name')
+					.eq('event_id', eventInfo.id)
+					.order('name', { ascending: true }),
+				supabase
+					.from('event_members')
+					.select('role')
+					.eq('event_id', eventInfo.id)
+					.eq('user_id', user.id)
+					.maybeSingle()
+			])
+	);
+
+	const rawEntries = entriesRes.error ? [] : (entriesRes.data ?? []);
+	const myRawEntry = rawEntries.find((entry) => entry.user_id === user.id) ?? null;
 
 	let initialMeetLink: string | null = null;
-	if (myEntry && (myEntry.status === 'called' || myEntry.status === 'in_progress')) {
-		const { data: linkRow } = await locals.supabase
-			.from('entry_links')
-			.select('entry_id, meet_link')
-			.eq('entry_id', myEntry.id)
-			.maybeSingle();
-
-		if (isSafeMeetingUrl(linkRow?.meet_link)) {
-			initialMeetLink = linkRow.meet_link;
+	if (myRawEntry && (myRawEntry.status === 'called' || myRawEntry.status === 'in_progress')) {
+		const myLinkObj = pickSingle(myRawEntry.entry_links);
+		if (isSafeMeetingUrl(myLinkObj?.meet_link)) {
+			initialMeetLink = myLinkObj.meet_link;
 		}
 	}
+
+	// Buang properti entry_links sebelum dikirim ke klien agar payload bersih & tidak membocorkan link peserta lain
+	const allEntries: QueueEntryRow[] = rawEntries.map((row) => ({
+		id: row.id,
+		event_id: row.event_id,
+		user_id: row.user_id,
+		number: row.number,
+		display_name: row.display_name,
+		status: row.status,
+		room_id: row.room_id,
+		checked_in_at: row.checked_in_at,
+		called_at: row.called_at,
+		started_at: row.started_at,
+		finished_at: row.finished_at
+	}));
 
 	return {
 		code: normalizedCode,
@@ -124,9 +155,9 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 		accountEmail: user.email ?? null,
 		isEventStaff: Boolean(!staffRes.error && staffRes.data),
 		// Hanya kirim daftar antrian bila pengguna memang sudah check-in sebagai peserta
-		initialEntries: myEntry ? allEntries : [],
-		initialMyEntryId: myEntry?.id ?? null,
-		rooms: myEntry && !roomsRes.error ? (roomsRes.data ?? []) : [],
+		initialEntries: myRawEntry ? allEntries : [],
+		initialMyEntryId: myRawEntry?.id ?? null,
+		rooms: myRawEntry && !roomsRes.error ? (roomsRes.data ?? []) : [],
 		initialMeetLink
 	};
 };

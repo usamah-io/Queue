@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { BellRing, CircleCheck, Clock, Play, SkipForward } from '@lucide/svelte';
+	import { BellRing, CircleCheck, CircleX, Clock, Play, SkipForward } from '@lucide/svelte';
 	import type { QueueEntryStatus } from '#lib/types/database.ts';
 
 	interface Props {
@@ -13,7 +13,8 @@
 		called: 'Dipanggil',
 		in_progress: 'Sedang',
 		done: 'Selesai',
-		skipped: 'Dilewati'
+		skipped: 'Dilewati',
+		cancelled: 'Dibatalkan'
 	};
 
 	const label = $derived(STATUS_LABELS[status]);
@@ -28,6 +29,8 @@
 		<Play size={14} aria-hidden="true" />
 	{:else if status === 'done'}
 		<CircleCheck size={14} aria-hidden="true" />
+	{:else if status === 'cancelled'}
+		<CircleX size={14} aria-hidden="true" />
 	{:else}
 		<SkipForward size={14} aria-hidden="true" />
 	{/if}
@@ -76,5 +79,11 @@
 		background: var(--status-skipped-bg);
 		color: var(--status-skipped-ink);
 		border-color: var(--status-skipped-border);
+	}
+
+	.status-cancelled {
+		background: var(--status-cancelled-bg);
+		color: var(--status-cancelled-ink);
+		border-color: var(--status-cancelled-border);
 	}
 </style>

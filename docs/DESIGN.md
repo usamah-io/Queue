@@ -47,6 +47,7 @@ Status **tidak pernah** ditampilkan dengan warna saja — selalu gunakan kompone
 | `in_progress` | Sedang | `#FBF0BE` (kuning) | `#5A3E04` | `Play` |
 | `done` | Selesai | `#D6F0E0` (hijau) | `#114B2C` | `CircleCheck` |
 | `skipped` | Dilewati | `#FADCE6` (merah muda) | `#74193B` | `SkipForward` |
+| `cancelled` | Dibatalkan | `#EBE7DF` (netral hangat) | `#44403C` | `CircleX` |
 
 ### Status Acara
 | Status DB | Label UI | Latar | Teks | Ikon Lucide |

@@ -12,6 +12,7 @@ export interface EventImpactStats {
 	interviewSampleCount: number;
 	doneCount: number;
 	skippedCount: number;
+	cancelledCount: number;
 }
 
 function parseTimestamp(iso: string | null | undefined): number | null {
@@ -50,9 +51,9 @@ export function calculateDurationBetween(
 
 /**
  * Modul murni statistik dampak acara untuk Tab Ringkasan:
- * - Rata-rata waktu tunggu (`called_at - checked_in_at`)
- * - Rata-rata durasi interview (`finished_at - started_at`)
- * - Jumlah selesai (`done`) dan dilewati (`skipped`)
+ * - Rata-rata waktu tunggu (`called_at - checked_in_at`) — mengecualikan entri `cancelled`
+ * - Rata-rata durasi interview (`finished_at - started_at`) — mengecualikan entri `cancelled`
+ * - Jumlah selesai (`done`), dilewati (`skipped`), dan dibatalkan (`cancelled`)
  */
 export function calculateImpactStats(entries: readonly StatsEntryInput[]): EventImpactStats {
 	let waitTotalMs = 0;
@@ -61,8 +62,14 @@ export function calculateImpactStats(entries: readonly StatsEntryInput[]): Event
 	let interviewSampleCount = 0;
 	let doneCount = 0;
 	let skippedCount = 0;
+	let cancelledCount = 0;
 
 	for (const entry of entries) {
+		if (entry.status === 'cancelled') {
+			cancelledCount += 1;
+			continue;
+		}
+
 		if (entry.status === 'done') {
 			doneCount += 1;
 		} else if (entry.status === 'skipped') {
@@ -89,7 +96,8 @@ export function calculateImpactStats(entries: readonly StatsEntryInput[]): Event
 			interviewSampleCount > 0 ? Math.round(interviewTotalMs / interviewSampleCount) : null,
 		interviewSampleCount,
 		doneCount,
-		skippedCount
+		skippedCount,
+		cancelledCount
 	};
 }
 

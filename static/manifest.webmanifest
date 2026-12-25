@@ -1,4 +1,5 @@
 {
+	"id": "/",
 	"name": "Queue — Antrian Interview Real-Time",
 	"short_name": "Queue",
 	"description": "Aplikasi antrian interview real-time berbasis web untuk peserta dan panitia.",

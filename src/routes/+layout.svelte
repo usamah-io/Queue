@@ -14,15 +14,13 @@
 		const supabase = data.supabase;
 		if (!supabase) return;
 
-		const initialExpiresAt = data.session?.expires_at;
 		const {
 			data: { subscription }
 		} = supabase.auth.onAuthStateChange((event, newSession) => {
 			if (
-				event === 'SIGNED_IN' ||
 				event === 'SIGNED_OUT' ||
 				event === 'TOKEN_REFRESHED' ||
-				newSession?.expires_at !== initialExpiresAt
+				newSession?.expires_at !== data.session?.expires_at
 			) {
 				invalidate('supabase:auth');
 			}

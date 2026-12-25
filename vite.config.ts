@@ -10,7 +10,11 @@ export default defineConfig({
 				runes: ({ filename }) =>
 					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
 			},
-			adapter: adapter()
+			adapter: adapter({
+				// Samakan wilayah fungsi Vercel (dub1 = Dublin, Ireland / AWS eu-west-1)
+				// dengan wilayah proyek Supabase (eu-west-1) untuk memangkas latensi lintas benua.
+				regions: ['dub1']
+			})
 		})
 	]
 });

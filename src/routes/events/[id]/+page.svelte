@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { invalidateAll } from '$app/navigation';
+	import { invalidate } from '$app/navigation';
 	import {
 		ArrowLeft,
 		CircleCheck,
@@ -55,7 +55,14 @@
 	let knownEntryIds = new Set<string>();
 	let initializedKnownEntries = false;
 
-	const STATUS_ORDER: QueueEntryStatus[] = ['waiting', 'called', 'in_progress', 'done', 'skipped'];
+	const STATUS_ORDER: QueueEntryStatus[] = [
+		'waiting',
+		'called',
+		'in_progress',
+		'done',
+		'skipped',
+		'cancelled'
+	];
 
 	$effect(() => {
 		const sorted = sortQueueEntries(data.entries);
@@ -169,7 +176,7 @@
 	}
 
 	async function refreshEventData() {
-		await invalidateAll();
+		await invalidate('app:event');
 	}
 
 	async function handleToggleEventStatus() {
@@ -190,7 +197,7 @@
 				return;
 			}
 
-			await refreshEventData();
+			await Promise.all([invalidate('app:event'), invalidate('app:nav')]);
 		} finally {
 			togglingStatus = false;
 		}

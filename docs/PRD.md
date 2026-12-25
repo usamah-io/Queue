@@ -27,14 +27,19 @@ Pada pelaksanaan interview *open recruitment volunteer*, urutan kedatangan peser
 | `Sedang` | `in_progress` | Interview peserta sedang berlangsung. |
 | `Selesai` | `done` | Interview peserta telah selesai. |
 | `Dilewati` | `skipped` | Peserta dilewati karena belum hadir/merespons saat dipanggil. |
+| `Dibatalkan` | `cancelled` | Peserta membatalkan antriannya sendiri saat masih `waiting` atau `called`. |
 
 **Transisi status yang diizinkan (divalidasi di database):**
-- `waiting` -> `called`
-- `called` -> `in_progress`
-- `in_progress` -> `done`
-- `waiting` -> `skipped`
-- `called` -> `skipped`
-- `skipped` -> `waiting` *(nomor urut asli dipertahankan, tidak dipindah ke belakang)*
+- Staf (`set_entry_status` / `call_next`):
+  - `waiting` -> `called`
+  - `called` -> `in_progress`
+  - `in_progress` -> `done`
+  - `waiting` -> `skipped`
+  - `called` -> `skipped`
+  - `skipped` -> `waiting` *(nomor urut asli dipertahankan, tidak dipindah ke belakang)*
+- Peserta (`cancel_my_entry` / `check_in`):
+  - `waiting` / `called` -> `cancelled` *(hanya oleh pemilik entri sendiri; dikecualikan dari rata-rata waktu tunggu dan diabaikan oleh `call_next`)*
+  - `cancelled` -> `waiting` lewat `check_in` saat acara `open` *(mendapat nomor urut BARU di belakang `max + 1` dan `checked_in_at` baru)*
 
 Transisi di luar daftar di atas ditolak oleh database.
 

@@ -25,6 +25,9 @@ export function formatSupabaseError(err: unknown, fallback = 'Terjadi kesalahan.
 		if (message.includes('get_event_by_code')) {
 			return 'Fungsi pencarian kode acara belum tersedia di database. Jalankan migrasi supabase/migrations/0003_public_event_lookup.sql di Supabase SQL Editor terlebih dahulu.';
 		}
+		if (message.includes('cancel_my_entry')) {
+			return 'Fungsi batalkan antrian belum tersedia di database. Jalankan migrasi supabase/migrations/0005_perf_cancel_and_delete_event.sql di Supabase SQL Editor terlebih dahulu.';
+		}
 		if (message.includes('get_event_rooms_for_staff') || message.includes('set_entry_status')) {
 			return 'Fungsi database terbaru belum tersedia. Jalankan migrasi supabase/migrations/0004_meeting_links_and_room_defaults.sql di Supabase SQL Editor terlebih dahulu.';
 		}
@@ -42,6 +45,9 @@ export function formatSupabaseError(err: unknown, fallback = 'Terjadi kesalahan.
 	}
 
 	if (code === '42501') {
+		if (message.includes('only the queue entry owner')) {
+			return 'Anda hanya dapat membatalkan antrian milik sendiri.';
+		}
 		if (message.includes('admin')) {
 			return 'Tindakan ini hanya dapat dilakukan oleh admin acara.';
 		}
@@ -77,6 +83,9 @@ export function formatSupabaseError(err: unknown, fallback = 'Terjadi kesalahan.
 		}
 		if (message.includes('closed')) {
 			return 'Acara sedang ditutup untuk check-in baru.';
+		}
+		if (message.includes('only waiting or called entries can be cancelled')) {
+			return 'Antrian hanya dapat dibatalkan saat status masih Menunggu atau Dipanggil.';
 		}
 		if (message.includes('invalid status transition')) {
 			return 'Perubahan status tersebut tidak diizinkan untuk status peserta saat ini.';

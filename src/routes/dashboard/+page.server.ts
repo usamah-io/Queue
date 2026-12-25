@@ -57,7 +57,13 @@ function readSafeAvatarUrl(metadata: Record<string, unknown> | undefined): strin
 	}
 }
 
-export const load: PageServerLoad = async ({ locals }) => {
+function pickSingle<T>(value: T | T[] | null | undefined): T | null {
+	if (!value) return null;
+	return Array.isArray(value) ? (value[0] ?? null) : value;
+}
+
+export const load: PageServerLoad = async ({ locals, depends }) => {
+	depends('app:dashboard');
 	const { user } = await locals.safeGetSession();
 
 	if (!user) {
@@ -69,103 +75,82 @@ export const load: PageServerLoad = async ({ locals }) => {
 	let loadError: string | null = null;
 
 	if (locals.supabase) {
-		const [membersRes, myEntriesRes] = await Promise.all([
-			locals.supabase.from('event_members').select('event_id, role').eq('user_id', user.id),
-			locals.supabase
-				.from('queue_entries')
-				.select(
-					'id, event_id, number, display_name, status, room_id, checked_in_at, called_at, finished_at'
-				)
-				.eq('user_id', user.id)
-				.order('checked_in_at', { ascending: false })
-		]);
+		const supabase = locals.supabase;
+		locals.timing.addSupabaseCalls(2);
+
+		// 1 gelombang paralel tunggal dengan PostgREST embedded join (tanpa waterfall 3 tahap)
+		const [membersRes, myEntriesRes] = await locals.timing.measure(
+			'dashboard_db',
+			'2 queries (1 wave)',
+			() =>
+				Promise.all([
+					supabase
+						.from('event_members')
+						.select(
+							'event_id, role, events!inner(id, code, name, status, created_at, rooms(count), queue_entries(status))'
+						)
+						.eq('user_id', user.id),
+					supabase
+						.from('queue_entries')
+						.select(
+							'id, event_id, number, display_name, status, room_id, checked_in_at, called_at, finished_at, events!inner(code, name, status), rooms(name)'
+						)
+						.eq('user_id', user.id)
+						.order('checked_in_at', { ascending: false })
+				])
+		);
 
 		if (membersRes.error) {
 			loadError = formatSupabaseError(membersRes.error, 'Gagal memuat daftar acara yang dikelola.');
 		} else if (myEntriesRes.error) {
 			loadError = formatSupabaseError(myEntriesRes.error, 'Gagal memuat daftar antrian Anda.');
 		} else {
-			const memberRows = membersRes.data ?? [];
-			const entryRows = myEntriesRes.data ?? [];
+			managedEvents = (membersRes.data ?? [])
+				.map((member) => {
+					const ev = pickSingle(member.events);
+					if (!ev) return null;
 
-			const roleByEvent = new Map<string, EventMemberRole>();
-			const managedEventIds: string[] = [];
-			for (const m of memberRows) {
-				roleByEvent.set(m.event_id, m.role);
-				managedEventIds.push(m.event_id);
-			}
+					const roomAgg = Array.isArray(ev.rooms) ? ev.rooms[0] : ev.rooms;
+					const roomCount =
+						roomAgg && typeof roomAgg === 'object' && 'count' in roomAgg && typeof roomAgg.count === 'number'
+							? roomAgg.count
+							: 0;
 
-			const allEventIds = Array.from(
-				new Set([...managedEventIds, ...entryRows.map((entry) => entry.event_id)])
-			);
+					const entryStatuses = Array.isArray(ev.queue_entries) ? ev.queue_entries : [];
+					const entryCount = entryStatuses.filter((row) => row.status !== 'cancelled').length;
 
-			if (allEventIds.length > 0) {
-				const [eventsRes, roomsRes, countsRes] = await Promise.all([
-					locals.supabase
-						.from('events')
-						.select('id, code, name, status, created_at')
-						.in('id', allEventIds)
-						.order('created_at', { ascending: false }),
-					locals.supabase.from('rooms').select('id, event_id, name').in('event_id', allEventIds),
-					managedEventIds.length > 0
-						? locals.supabase
-								.from('queue_entries')
-								.select('event_id')
-								.in('event_id', managedEventIds)
-						: Promise.resolve({ data: [], error: null })
-				]);
+					return {
+						id: ev.id,
+						code: ev.code,
+						name: ev.name,
+						status: ev.status,
+						role: member.role,
+						createdAt: ev.created_at,
+						roomCount,
+						entryCount
+					};
+				})
+				.filter((item): item is DashboardManagedEvent => item !== null)
+				.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
-				if (eventsRes.error) {
-					loadError = formatSupabaseError(eventsRes.error, 'Gagal memuat detail acara.');
-				} else {
-					const eventMap = new Map(
-						(eventsRes.data ?? []).map((ev) => [ev.id, ev])
-					);
-
-					const roomNameMap = new Map<string, string>();
-					const roomCountByEvent = new Map<string, number>();
-					for (const room of roomsRes.data ?? []) {
-						roomNameMap.set(room.id, room.name);
-						roomCountByEvent.set(room.event_id, (roomCountByEvent.get(room.event_id) ?? 0) + 1);
-					}
-
-					const entryCountByEvent = new Map<string, number>();
-					for (const row of countsRes.data ?? []) {
-						entryCountByEvent.set(row.event_id, (entryCountByEvent.get(row.event_id) ?? 0) + 1);
-					}
-
-					managedEvents = (eventsRes.data ?? [])
-						.filter((ev) => roleByEvent.has(ev.id))
-						.map((ev) => ({
-							id: ev.id,
-							code: ev.code,
-							name: ev.name,
-							status: ev.status,
-							role: roleByEvent.get(ev.id) ?? 'interviewer',
-							createdAt: ev.created_at,
-							roomCount: roomCountByEvent.get(ev.id) ?? 0,
-							entryCount: entryCountByEvent.get(ev.id) ?? 0
-						}));
-
-					myEntries = entryRows.map((entry) => {
-						const ev = eventMap.get(entry.event_id);
-						return {
-							id: entry.id,
-							eventId: entry.event_id,
-							eventName: ev?.name ?? 'Acara',
-							eventCode: ev?.code ?? '-',
-							eventStatus: ev?.status ?? 'open',
-							number: entry.number,
-							displayName: entry.display_name,
-							status: entry.status,
-							roomName: entry.room_id ? (roomNameMap.get(entry.room_id) ?? null) : null,
-							checkedInAt: entry.checked_in_at,
-							calledAt: entry.called_at,
-							finishedAt: entry.finished_at
-						};
-					});
-				}
-			}
+			myEntries = (myEntriesRes.data ?? []).map((entry) => {
+				const ev = pickSingle(entry.events);
+				const room = pickSingle(entry.rooms);
+				return {
+					id: entry.id,
+					eventId: entry.event_id,
+					eventName: ev?.name ?? 'Acara',
+					eventCode: ev?.code ?? '-',
+					eventStatus: ev?.status ?? 'open',
+					number: entry.number,
+					displayName: entry.display_name,
+					status: entry.status,
+					roomName: room?.name ?? null,
+					checkedInAt: entry.checked_in_at,
+					calledAt: entry.called_at,
+					finishedAt: entry.finished_at
+				};
+			});
 		}
 	}
 
@@ -185,7 +170,8 @@ export const load: PageServerLoad = async ({ locals }) => {
 export const actions: Actions = {
 	signout: async ({ locals }) => {
 		if (locals.supabase) {
-			await locals.supabase.auth.signOut();
+			// Gunakan scope 'local' agar keluar di satu perangkat tidak mencabut sesi PWA di perangkat lain
+			await locals.supabase.auth.signOut({ scope: 'local' });
 		}
 
 		redirect(303, '/login');

@@ -1,7 +1,10 @@
 <script lang="ts">
-	import { goto, invalidateAll } from '$app/navigation';
+	import { goto, invalidate } from '$app/navigation';
 	import type { SupabaseClient } from '@supabase/supabase-js';
-	import { Check, Trash2, TriangleAlert, X } from '@lucide/svelte';
+	import { Check, Trash2, TriangleAlert } from '@lucide/svelte';
+	import DeleteEventDialog, {
+		type DeletableEventTarget
+	} from '#lib/components/DeleteEventDialog.svelte';
 	import { formatSupabaseError } from '#lib/supabase/errors.ts';
 	import type { Database, EventRow } from '#lib/types/database.ts';
 
@@ -18,19 +21,11 @@
 	let savingName = $state(false);
 	let feedbackError = $state<string | null>(null);
 	let feedbackOk = $state<string | null>(null);
-
-	let deleteDialog = $state<HTMLDialogElement | null>(null);
-	let confirmCode = $state('');
-	let deleting = $state(false);
-	let deleteError = $state<string | null>(null);
+	let deleteTarget = $state<DeletableEventTarget | null>(null);
 
 	$effect(() => {
 		eventName = event.name;
 	});
-
-	const canConfirmDelete = $derived(
-		confirmCode.trim().toUpperCase() === event.code.toUpperCase() && !deleting
-	);
 
 	async function handleRename(e: SubmitEvent) {
 		e.preventDefault();
@@ -62,48 +57,15 @@
 			}
 
 			feedbackOk = 'Nama acara berhasil diperbarui.';
-			await onChanged();
+			await Promise.all([onChanged(), invalidate('app:nav')]);
 		} finally {
 			savingName = false;
 		}
 	}
 
-	function openDeleteDialog() {
-		confirmCode = '';
-		deleteError = null;
-		deleteDialog?.showModal();
-	}
-
-	function closeDeleteDialog() {
-		if (deleting) return;
-		deleteDialog?.close();
-	}
-
-	async function handleDeleteEvent(e: SubmitEvent) {
-		e.preventDefault();
-		if (!supabase || !isAdmin || !canConfirmDelete) return;
-
-		deleting = true;
-		deleteError = null;
-
-		try {
-			const { error } = await supabase.rpc('delete_event_data', {
-				event_id: event.id
-			});
-
-			if (error) {
-				deleteError = formatSupabaseError(error, 'Gagal menghapus data acara.');
-				deleting = false;
-				return;
-			}
-
-			deleteDialog?.close();
-			await invalidateAll();
-			await goto('/dashboard');
-		} catch (err) {
-			deleteError = formatSupabaseError(err, 'Gagal menghubungi server saat menghapus acara.');
-			deleting = false;
-		}
+	async function handleEventDeleted() {
+		await Promise.all([invalidate('app:dashboard'), invalidate('app:nav')]);
+		await goto('/dashboard');
 	}
 </script>
 
@@ -118,7 +80,7 @@
 	{#if !isAdmin}
 		<div class="notice notice-warn" role="status">
 			Anda masuk sebagai <strong>Pewawancara</strong>. Hanya admin acara yang dapat mengubah nama
-			atau menghapus data acara.
+			atau menghapus acara.
 		</div>
 	{:else}
 		<article class="card stack-sm">
@@ -160,87 +122,35 @@
 			<div class="stack-xs">
 				<h2 class="row" style="gap: 0.5rem; color: var(--color-danger-ink);">
 					<TriangleAlert size={20} aria-hidden="true" />
-					<span>Hapus Data Acara</span>
+					<span>Hapus Acara</span>
 				</h2>
 				<p style="font-size: var(--text-sm); color: var(--color-danger-ink);">
 					Gunakan fitur ini setelah interview selesai agar data peserta tidak disimpan lebih lama
 					dari perlu. Tindakan ini menghapus permanen acara, seluruh ruang, daftar staf, entri
-					antrian, dan tautan Google Meet.
+					antrian, dan tautan rapat.
 				</p>
 			</div>
 
 			<div>
-				<button type="button" class="btn btn-danger" onclick={openDeleteDialog}>
+				<button
+					type="button"
+					class="btn btn-danger"
+					onclick={() => (deleteTarget = { id: event.id, name: event.name })}
+				>
 					<Trash2 size={16} aria-hidden="true" />
-					<span>Hapus Data Acara</span>
+					<span>Hapus Acara</span>
 				</button>
 			</div>
 		</article>
 	{/if}
 </div>
 
-<dialog
-	bind:this={deleteDialog}
-	class="modal"
-	aria-labelledby="delete-modal-title"
-	oncancel={(e) => {
-		if (deleting) e.preventDefault();
-	}}
->
-	<form class="stack" onsubmit={handleDeleteEvent}>
-		<div class="row-between">
-			<h2 id="delete-modal-title">Konfirmasi Hapus Acara</h2>
-			<button
-				type="button"
-				class="btn btn-soft btn-icon"
-				aria-label="Tutup dialog"
-				disabled={deleting}
-				onclick={closeDeleteDialog}
-			>
-				<X size={18} aria-hidden="true" />
-			</button>
-		</div>
-
-		<div class="notice notice-error">
-			Semua data untuk <strong>{event.name}</strong> (entri antrian, ruang, staf, dan link Meet) akan
-			dihapus permanen dan tidak dapat dikembalikan.
-		</div>
-
-		{#if deleteError}
-			<div class="notice notice-error" role="alert">{deleteError}</div>
-		{/if}
-
-		<div class="field">
-			<label class="field-label" for="confirm-delete-code">
-				Ketik kode acara <code>{event.code}</code> untuk konfirmasi
-			</label>
-			<input
-				id="confirm-delete-code"
-				type="text"
-				class="input"
-				placeholder={event.code}
-				autocomplete="off"
-				disabled={deleting}
-				bind:value={confirmCode}
-			/>
-		</div>
-
-		<div class="row" style="justify-content: flex-end;">
-			<button
-				type="button"
-				class="btn btn-secondary"
-				disabled={deleting}
-				onclick={closeDeleteDialog}
-			>
-				Batal
-			</button>
-			<button type="submit" class="btn btn-danger" disabled={!canConfirmDelete}>
-				<Trash2 size={16} aria-hidden="true" />
-				<span>{deleting ? 'Menghapus...' : 'Hapus Permanen'}</span>
-			</button>
-		</div>
-	</form>
-</dialog>
+<DeleteEventDialog
+	{supabase}
+	event={deleteTarget}
+	onClose={() => (deleteTarget = null)}
+	onDeleted={handleEventDeleted}
+/>
 
 <style>
 	.rename-form {

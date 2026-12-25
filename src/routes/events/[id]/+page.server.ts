@@ -9,7 +9,13 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 
 export type EventQueueSummary = QueueSummary;
 
-export const load: PageServerLoad = async ({ locals, params, url }) => {
+function pickSingle<T>(value: T | T[] | null | undefined): T | null {
+	if (!value) return null;
+	return Array.isArray(value) ? (value[0] ?? null) : value;
+}
+
+export const load: PageServerLoad = async ({ locals, params, url, depends }) => {
+	depends('app:event');
 	const { user } = await locals.safeGetSession();
 
 	if (!user) {
@@ -24,42 +30,46 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		error(503, 'Konfigurasi Supabase belum lengkap.');
 	}
 
-	// Pastikan pengguna adalah staf acara (admin atau interviewer)
-	const { data: membership, error: memberErr } = await locals.supabase
-		.from('event_members')
-		.select('event_id, role')
-		.eq('event_id', params.id)
-		.eq('user_id', user.id)
-		.maybeSingle();
+	const supabase = locals.supabase;
+	locals.timing.addSupabaseCalls(4);
 
-	if (memberErr) {
-		error(500, formatSupabaseError(memberErr, 'Gagal memeriksa akses acara.'));
+	// 1 gelombang paralel tunggal: cek keanggotaan staf, detail acara, ruang, staf+profil, dan antrian+link rapat sekaligus
+	const [eventRes, staffRoomsRes, membersRes, entriesRes] = await locals.timing.measure(
+		'event_db',
+		'4 queries (1 wave)',
+		() =>
+			Promise.all([
+				supabase
+					.from('events')
+					.select('id, code, name, status, created_by, created_at')
+					.eq('id', params.id)
+					.maybeSingle(),
+				supabase.rpc('get_event_rooms_for_staff', { event_id: params.id }),
+				supabase
+					.from('event_members')
+					.select('event_id, user_id, role, created_at, profiles(full_name, display_name)')
+					.eq('event_id', params.id)
+					.order('created_at', { ascending: true }),
+				supabase
+					.from('queue_entries')
+					.select(
+						'id, event_id, user_id, number, display_name, status, room_id, checked_in_at, called_at, started_at, finished_at, entry_links(meet_link)'
+					)
+					.eq('event_id', params.id)
+					.order('number', { ascending: true })
+			])
+	);
+
+	if (membersRes.error) {
+		error(500, formatSupabaseError(membersRes.error, 'Gagal memeriksa akses acara.'));
 	}
+
+	const memberRows = membersRes.data ?? [];
+	const membership = memberRows.find((m) => m.user_id === user.id) ?? null;
 
 	if (!membership) {
 		error(403, 'Halaman ini hanya dapat diakses oleh admin atau pewawancara acara.');
 	}
-
-	const [eventRes, staffRoomsRes, membersRes, entriesRes] = await Promise.all([
-		locals.supabase
-			.from('events')
-			.select('id, code, name, status, created_by, created_at')
-			.eq('id', params.id)
-			.maybeSingle(),
-		locals.supabase.rpc('get_event_rooms_for_staff', { event_id: params.id }),
-		locals.supabase
-			.from('event_members')
-			.select('event_id, user_id, role, created_at')
-			.eq('event_id', params.id)
-			.order('created_at', { ascending: true }),
-		locals.supabase
-			.from('queue_entries')
-			.select(
-				'id, event_id, user_id, number, display_name, status, room_id, checked_in_at, called_at, started_at, finished_at'
-			)
-			.eq('event_id', params.id)
-			.order('number', { ascending: true })
-	]);
 
 	if (eventRes.error) {
 		error(500, formatSupabaseError(eventRes.error, 'Gagal memuat detail acara.'));
@@ -74,11 +84,17 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 	if (!staffRoomsRes.error && staffRoomsRes.data) {
 		rooms = staffRoomsRes.data;
 	} else if (staffRoomsRes.error && isMissingMigrationError(staffRoomsRes.error)) {
-		const fallbackRoomsRes = await locals.supabase
-			.from('rooms')
-			.select('id, event_id, name, created_at')
-			.eq('event_id', params.id)
-			.order('name', { ascending: true });
+		locals.timing.addSupabaseCalls(1);
+		const fallbackRoomsRes = await locals.timing.measure(
+			'event_rooms_fallback',
+			'fallback without 0004',
+			async () =>
+				supabase
+					.from('rooms')
+					.select('id, event_id, name, created_at')
+					.eq('event_id', params.id)
+					.order('name', { ascending: true })
+		);
 
 		if (!fallbackRoomsRes.error && fallbackRoomsRes.data) {
 			rooms = fallbackRoomsRes.data.map((r) => ({
@@ -91,29 +107,9 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		}
 	}
 
-	const memberRows = membersRes.data ?? [];
-	const memberUserIds = memberRows.map((m) => m.user_id);
-
-	let profileMap = new Map<string, { full_name: string; display_name: string }>();
-	if (memberUserIds.length > 0) {
-		const profilesRes = await locals.supabase
-			.from('profiles')
-			.select('id, full_name, display_name')
-			.in('id', memberUserIds);
-
-		if (!profilesRes.error && profilesRes.data) {
-			profileMap = new Map(
-				profilesRes.data.map((p) => [
-					p.id,
-					{ full_name: p.full_name, display_name: p.display_name }
-				])
-			);
-		}
-	}
-
 	const members: StaffMemberItem[] = memberRows
 		.map((m) => {
-			const profile = profileMap.get(m.user_id);
+			const profile = pickSingle(m.profiles);
 			return {
 				userId: m.user_id,
 				role: m.role,
@@ -127,23 +123,26 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 			return a.role === 'admin' ? -1 : 1;
 		});
 
-	const entries = entriesRes.data ?? [];
-	const entryIds = entries.map((entry) => entry.id);
-
-	// Muat tautan rapat per entri (khusus staf acara, tetap tunduk pada RLS entry_links)
 	const entryLinks: Record<string, string> = {};
-	if (entryIds.length > 0) {
-		const linksRes = await locals.supabase
-			.from('entry_links')
-			.select('entry_id, meet_link')
-			.in('entry_id', entryIds);
-
-		if (!linksRes.error && linksRes.data) {
-			for (const row of linksRes.data) {
-				entryLinks[row.entry_id] = row.meet_link;
-			}
+	const entries = (entriesRes.data ?? []).map((row) => {
+		const linkObj = pickSingle(row.entry_links);
+		if (linkObj?.meet_link) {
+			entryLinks[row.id] = linkObj.meet_link;
 		}
-	}
+		return {
+			id: row.id,
+			event_id: row.event_id,
+			user_id: row.user_id,
+			number: row.number,
+			display_name: row.display_name,
+			status: row.status,
+			room_id: row.room_id,
+			checked_in_at: row.checked_in_at,
+			called_at: row.called_at,
+			started_at: row.started_at,
+			finished_at: row.finished_at
+		};
+	});
 
 	const summary: EventQueueSummary = summarizeQueueEntries(entries);
 	const currentUserRole: EventMemberRole = membership.role;

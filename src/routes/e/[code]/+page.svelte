@@ -1,8 +1,9 @@
 <script lang="ts">
-	import { invalidateAll } from '$app/navigation';
+	import { invalidate } from '$app/navigation';
 	import {
 		ArrowLeft,
 		BellRing,
+		CircleX,
 		DoorClosed,
 		ExternalLink,
 		Lock,
@@ -15,7 +16,8 @@
 		Users,
 		Video,
 		Volume2,
-		VolumeX
+		VolumeX,
+		X
 	} from '@lucide/svelte';
 	import ConnectionBadge from '#lib/components/ConnectionBadge.svelte';
 	import EnvNotice from '#lib/components/EnvNotice.svelte';
@@ -30,6 +32,7 @@
 		upsertQueueEntry
 	} from '#lib/queue/helpers.ts';
 	import { getMeetingProviderLabel, isSafeMeetingUrl } from '#lib/queue/meeting-link.ts';
+	import { canParticipantCancelStatus } from '#lib/queue/transitions.ts';
 	import {
 		subscribeToEventQueue,
 		type QueueConnectionMode
@@ -61,6 +64,11 @@
 	let checkingIn = $state(false);
 	let checkInError = $state<string | null>(null);
 	let checkingMeetLink = $state(false);
+
+	// Dialog konfirmasi batalkan antrian sendiri (khusus waiting & called)
+	let cancelDialogEl = $state<HTMLDialogElement | null>(null);
+	let cancellingEntry = $state(false);
+	let cancelError = $state<string | null>(null);
 
 	// Toast sekali per entri saat status Selesai & kontrol suara + judul tab
 	let doneToastOpen = $state(false);
@@ -102,7 +110,12 @@
 		myEntry?.room_id ? (roomMap.get(myEntry.room_id) ?? null) : null
 	);
 
-	const showRoomMeta = $derived(Boolean(myEntry && myEntry.status !== 'done'));
+	const showRoomMeta = $derived(
+		Boolean(myEntry && myEntry.status !== 'done' && myEntry.status !== 'cancelled')
+	);
+	const canCancelMyEntry = $derived(
+		Boolean(myEntry && canParticipantCancelStatus(myEntry.status))
+	);
 
 	const roomDisplayText = $derived.by(() => {
 		if (!myEntry) return '';
@@ -380,11 +393,55 @@
 				checkedInEntryId = createdEntry.id;
 			}
 
-			await invalidateAll();
+			await Promise.all([invalidate('app:participant-event'), invalidate('app:nav')]);
 		} catch (err) {
 			checkInError = formatSupabaseError(err, 'Gagal menghubungi server untuk check-in.');
 		} finally {
 			checkingIn = false;
+		}
+	}
+
+	function openCancelDialog() {
+		cancelError = null;
+		cancelDialogEl?.showModal();
+	}
+
+	function closeCancelDialog() {
+		if (cancellingEntry) return;
+		cancelDialogEl?.close();
+		cancelError = null;
+	}
+
+	async function handleConfirmCancel() {
+		if (!data.supabase || !myEntry || cancellingEntry) return;
+
+		cancellingEntry = true;
+		cancelError = null;
+
+		try {
+			const { data: updatedEntry, error } = await data.supabase.rpc('cancel_my_entry', {
+				entry_id: myEntry.id
+			});
+
+			if (error) {
+				cancelError = formatSupabaseError(error, 'Gagal membatalkan antrian.');
+				return;
+			}
+
+			if (updatedEntry) {
+				entries = upsertQueueEntry(entries, updatedEntry);
+				meetLink = null;
+			}
+
+			cancelDialogEl?.close();
+			await invalidate('app:nav');
+		} catch (err) {
+			cancelError = formatSupabaseError(
+				err,
+				'Gagal menghubungi server untuk membatalkan antrian.'
+			);
+		} finally {
+			cancellingEntry = false;
 		}
 	}
 
@@ -483,7 +540,7 @@
 				</div>
 
 				<div class="row">
-					{#if myEntry.status !== 'done'}
+					{#if myEntry.status !== 'done' && myEntry.status !== 'cancelled'}
 						{#if soundMuted}
 							<button
 								type="button"
@@ -527,7 +584,7 @@
 
 			<h1>{data.event.name}</h1>
 
-			{#if myEntry.status !== 'done' && !soundMuted && !soundUnlocked}
+			{#if myEntry.status !== 'done' && myEntry.status !== 'cancelled' && !soundMuted && !soundUnlocked}
 				<div class="sound-hint" role="note">
 					<span>Suara notifikasi belum aktif. Ketuk <strong>Aktifkan suara</strong> agar ponsel berbunyi saat giliran Anda dipanggil.</span>
 				</div>
@@ -639,6 +696,9 @@
 							<strong>Wawancara sedang berlangsung</strong>
 						{:else if myEntry.status === 'done'}
 							<strong>Wawancara Anda sudah selesai</strong>
+						{:else if myEntry.status === 'cancelled'}
+							<strong>Antrian Anda telah dibatalkan</strong> — jika ingin ikut lagi saat acara
+							masih dibuka, Anda akan mendapat nomor baru di belakang antrian.
 						{:else}
 							<strong>Giliran Anda dilewati</strong> — hubungi panitia agar dikembalikan ke antrian
 							(nomor #{myEntry.number} tetap aman).
@@ -659,6 +719,31 @@
 						</div>
 					{/if}
 				</div>
+
+				{#if checkInError}
+					<div class="notice notice-error" role="alert">{checkInError}</div>
+				{/if}
+
+				{#if canCancelMyEntry}
+					<div class="ticket-actions">
+						<button type="button" class="btn btn-danger-soft ticket-action-btn" onclick={openCancelDialog}>
+							<CircleX size={16} aria-hidden="true" />
+							<span>Batalkan Antrian</span>
+						</button>
+					</div>
+				{:else if myEntry.status === 'cancelled' && data.event.status === 'open'}
+					<div class="ticket-actions">
+						<button
+							type="button"
+							class="btn btn-primary ticket-action-btn"
+							disabled={checkingIn}
+							onclick={handleCheckIn}
+						>
+							<Ticket size={16} aria-hidden="true" />
+							<span>{checkingIn ? 'Mengambil nomor baru...' : 'Ambil Nomor Antrian Lagi'}</span>
+						</button>
+					</div>
+				{/if}
 			</article>
 
 			<article class="card stack-sm" aria-labelledby="heading-daftar-antrian">
@@ -876,6 +961,66 @@
 	onClose={() => (doneToastOpen = false)}
 />
 
+<dialog
+	bind:this={cancelDialogEl}
+	class="modal"
+	aria-labelledby="participant-cancel-title"
+	oncancel={(e) => {
+		if (cancellingEntry) {
+			e.preventDefault();
+			return;
+		}
+		cancelError = null;
+	}}
+>
+	{#if myEntry}
+		<div class="stack">
+			<div class="row-between">
+				<h2 id="participant-cancel-title">Batalkan Antrian?</h2>
+				<button
+					type="button"
+					class="btn btn-soft btn-icon"
+					aria-label="Tutup dialog"
+					disabled={cancellingEntry}
+					onclick={closeCancelDialog}
+				>
+					<X size={18} aria-hidden="true" />
+				</button>
+			</div>
+
+			<p class="muted" style="font-size: var(--text-sm);">
+				Nomor antrian <strong>#{myEntry.number}</strong> akan dibatalkan dan tidak akan dipanggil
+				oleh pewawancara. Jika Anda masuk lagi nanti saat acara masih dibuka, Anda akan mendapat
+				<strong>nomor baru di belakang antrian</strong>.
+			</p>
+
+			{#if cancelError}
+				<div class="notice notice-error" role="alert">{cancelError}</div>
+			{/if}
+
+			<div class="row" style="justify-content: flex-end;">
+				<button
+					type="button"
+					class="btn btn-secondary"
+					disabled={cancellingEntry}
+					onclick={closeCancelDialog}
+				>
+					Kembali
+				</button>
+				<button
+					type="button"
+					class="btn btn-danger"
+					disabled={cancellingEntry}
+					onclick={handleConfirmCancel}
+				>
+					<CircleX size={16} aria-hidden="true" />
+					<span>{cancellingEntry ? 'Membatalkan...' : 'Ya, Batalkan Antrian'}</span>
+				</button>
+			</div>
+		</div>
+	{/if}
+</dialog>
+
 <style>
 	.participant-shell {
 		width: 100%;
@@ -1079,6 +1224,16 @@
 		line-height: 1.35;
 		overflow-wrap: anywhere;
 		word-break: break-word;
+	}
+
+	.ticket-actions {
+		display: flex;
+		padding-top: 0.25rem;
+	}
+
+	.ticket-action-btn {
+		width: 100%;
+		min-height: 46px;
 	}
 
 	/* Daftar semua peserta */

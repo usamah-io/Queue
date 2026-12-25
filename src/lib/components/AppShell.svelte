@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { afterNavigate, replaceState } from '$app/navigation';
-	import { page } from '$app/state';
+	import { navigating, page } from '$app/state';
 	import {
 		CalendarDays,
 		House,
@@ -24,6 +24,7 @@
 
 	let { userSummary, managedEvents, participantCount, children }: Props = $props();
 
+	const isNavigating = $derived(Boolean(navigating.to));
 	const pathname = $derived(page.url.pathname);
 	let currentHash = $state('');
 
@@ -131,6 +132,12 @@
 		}
 	}
 </script>
+
+{#if isNavigating}
+	<div class="nav-progress" role="progressbar" aria-label="Memuat halaman" aria-busy="true">
+		<div class="nav-progress-bar"></div>
+	</div>
+{/if}
 
 {#if isAuthenticated && userSummary}
 	<div class="authed-shell">
@@ -272,7 +279,7 @@
 		</div>
 
 		<!-- Bottom tab bar ponsel (target sentuh >= 44px, sadar peran) -->
-		<nav class="bottom-nav" aria-label="Navigasi bawah">
+		<nav class="bottom-nav" aria-label="Navigasi bawah" data-sveltekit-preload-data="tap">
 			<a
 				class="bottom-tab"
 				href="/dashboard"
@@ -409,6 +416,35 @@
 {/if}
 
 <style>
+	/* Indikator navigasi tipis (solid, tanpa gradient/glow) */
+	.nav-progress {
+		position: fixed;
+		top: 0;
+		left: 0;
+		right: 0;
+		height: 3px;
+		z-index: 100;
+		background: var(--color-brand-soft);
+		overflow: hidden;
+		pointer-events: none;
+	}
+
+	.nav-progress-bar {
+		height: 100%;
+		width: 42%;
+		background: var(--color-brand);
+		animation: nav-slide 1.05s ease-in-out infinite;
+	}
+
+	@keyframes nav-slide {
+		0% {
+			transform: translateX(-100%);
+		}
+		100% {
+			transform: translateX(340%);
+		}
+	}
+
 	/* Brand */
 	.brand {
 		display: inline-flex;

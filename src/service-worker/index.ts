@@ -60,6 +60,14 @@ function isNetworkOnlyPath(pathname: string): boolean {
 		pathname.startsWith('/api/') ||
 		pathname === '/auth' ||
 		pathname.startsWith('/auth/') ||
+		pathname === '/dashboard' ||
+		pathname.startsWith('/dashboard/') ||
+		pathname === '/login' ||
+		pathname.startsWith('/login/') ||
+		pathname === '/events' ||
+		pathname.startsWith('/events/') ||
+		pathname === '/e' ||
+		pathname.startsWith('/e/') ||
 		pathname.endsWith('/__data.json')
 	);
 }
@@ -92,12 +100,46 @@ self.addEventListener('fetch', (event) => {
 
 	const url = new URL(request.url);
 
-	// Permintaan ke Supabase, /api, /auth, data SvelteKit, atau lintas origin wajib network-only
+	// Permintaan ke Supabase, lintas origin, /api, /auth, atau data SvelteKit wajib bypass SW (network-only murni)
 	if (
 		isSupabaseRequest(url) ||
 		url.origin !== self.location.origin ||
-		isNetworkOnlyPath(url.pathname)
+		url.pathname === '/api' ||
+		url.pathname.startsWith('/api/') ||
+		url.pathname === '/auth' ||
+		url.pathname.startsWith('/auth/') ||
+		url.pathname.endsWith('/__data.json')
 	) {
+		return;
+	}
+
+	// Navigasi halaman (/, /dashboard, /login, /events/*, /e/*) selalu network-only —
+	// tidak pernah membaca/menulis HTML bergantung sesi ke cache SW; hanya fallback offline.html bila benar-benar offline
+	if (request.mode === 'navigate') {
+		event.respondWith(
+			(async () => {
+				try {
+					return await fetch(request);
+				} catch {
+					const cache = await caches.open(CACHE_NAME);
+					const offlineResponse = await cache.match(OFFLINE_URL);
+					if (offlineResponse) {
+						return offlineResponse;
+					}
+					return new Response('Offline', {
+						status: 503,
+						statusText: 'Service Unavailable',
+						headers: { 'content-type': 'text/plain; charset=utf-8' }
+					});
+				}
+			})()
+		);
+		return;
+	}
+
+	// Permintaan non-navigasi ke route bergantung sesi atau dokumen HTML tidak pernah di-cache
+	const acceptHeader = request.headers.get('accept') ?? '';
+	if (isNetworkOnlyPath(url.pathname) || acceptHeader.includes('text/html')) {
 		return;
 	}
 
@@ -116,30 +158,6 @@ self.addEventListener('fetch', (event) => {
 					await cache.put(request, response.clone());
 				}
 				return response;
-			})()
-		);
-		return;
-	}
-
-	// Navigasi halaman selalu network-only (tidak menyimpan HTML terautentikasi ke cache),
-	// dengan fallback ke halaman statis offline.html jika perangkat benar-benar offline
-	if (request.mode === 'navigate') {
-		event.respondWith(
-			(async () => {
-				try {
-					return await fetch(request);
-				} catch {
-					const cache = await caches.open(CACHE_NAME);
-					const offlineResponse = await cache.match(OFFLINE_URL);
-					if (offlineResponse) {
-						return offlineResponse;
-					}
-					return new Response('Offline', {
-						status: 503,
-						statusText: 'Service Unavailable',
-						headers: { 'content-type': 'text/plain; charset=utf-8' }
-					});
-				}
 			})()
 		);
 	}

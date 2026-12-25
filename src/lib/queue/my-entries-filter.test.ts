@@ -118,7 +118,32 @@ describe('filterMyQueueEntries', () => {
 		);
 		assert.equal(res.hiddenManuallyCount, 1);
 		assert.equal(canManuallyHideQueueEntry('done'), true);
+		assert.equal(canManuallyHideQueueEntry('cancelled'), true);
 		assert.equal(canManuallyHideQueueEntry('waiting'), false);
+	});
+
+	it('menyaring entri cancelled seperti riwayat 7 hari dan dapat disembunyikan manual', () => {
+		const entries: FilterableMyQueueEntry[] = [
+			{
+				id: 'cancel-recent',
+				status: 'cancelled',
+				checkedInAt: isoAgo(DAY_MS),
+				finishedAt: isoAgo(DAY_MS)
+			},
+			{
+				id: 'cancel-expired',
+				status: 'cancelled',
+				checkedInAt: isoAgo(9 * DAY_MS),
+				finishedAt: isoAgo(8 * DAY_MS)
+			}
+		];
+
+		const res = filterMyQueueEntries(entries, { nowMs: NOW });
+		assert.deepEqual(
+			res.visibleEntries.map((e) => e.id),
+			['cancel-recent']
+		);
+		assert.equal(res.hiddenByRetentionCount, 1);
 	});
 
 	it('menyimpan dan membaca daftar ID tersembunyi terisolasi per ID pengguna', () => {

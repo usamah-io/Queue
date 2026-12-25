@@ -32,6 +32,7 @@ describe('queue helpers', () => {
 			makeEntry({ id: 'e2', number: 2, status: 'called' }),
 			makeEntry({ id: 'e3', number: 3, status: 'waiting' }),
 			makeEntry({ id: 'e4', number: 4, status: 'skipped' }),
+			makeEntry({ id: 'e4b', number: 4, status: 'cancelled' }),
 			makeEntry({ id: 'e5', number: 5, status: 'waiting' }),
 			makeEntry({ id: 'e6', number: 6, status: 'waiting' }),
 			makeEntry({ id: 'e7', number: 7, status: 'waiting' })
@@ -67,16 +68,18 @@ describe('queue helpers', () => {
 			makeEntry({ id: '3', number: 3, status: 'called' }),
 			makeEntry({ id: '4', number: 4, status: 'in_progress' }),
 			makeEntry({ id: '5', number: 5, status: 'done' }),
-			makeEntry({ id: '6', number: 6, status: 'skipped' })
+			makeEntry({ id: '6', number: 6, status: 'skipped' }),
+			makeEntry({ id: '7', number: 7, status: 'cancelled' })
 		]);
 
 		assert.deepEqual(summary, {
-			total: 6,
+			total: 7,
 			waiting: 2,
 			called: 1,
 			in_progress: 1,
 			done: 1,
-			skipped: 1
+			skipped: 1,
+			cancelled: 1
 		});
 	});
 

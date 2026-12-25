@@ -9,6 +9,7 @@ export interface QueueSummary {
 	in_progress: number;
 	done: number;
 	skipped: number;
+	cancelled: number;
 }
 
 export function sortQueueEntries(entries: readonly QueueEntryRow[]): QueueEntryRow[] {
@@ -106,7 +107,8 @@ export function summarizeQueueEntries(entries: readonly QueueEntryRow[]): QueueS
 		called: 0,
 		in_progress: 0,
 		done: 0,
-		skipped: 0
+		skipped: 0,
+		cancelled: 0
 	};
 
 	for (const entry of entries) {

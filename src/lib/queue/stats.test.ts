@@ -17,7 +17,8 @@ describe('calculateImpactStats', () => {
 			avgInterviewMs: null,
 			interviewSampleCount: 0,
 			doneCount: 0,
-			skippedCount: 0
+			skippedCount: 0,
+			cancelledCount: 0
 		});
 	});
 
@@ -54,16 +55,25 @@ describe('calculateImpactStats', () => {
 				called_at: '2026-12-21T09:06:00.000Z',
 				started_at: null,
 				finished_at: null
+			},
+			{
+				// Cancelled setelah dipanggil (tunggu 30 mnt) -> WAJIB dikecualikan dari rata-rata!
+				status: 'cancelled',
+				checked_in_at: '2026-12-21T09:00:00.000Z',
+				called_at: '2026-12-21T09:30:00.000Z',
+				started_at: null,
+				finished_at: '2026-12-21T09:31:00.000Z'
 			}
 		];
 
 		const stats = calculateImpactStats(entries);
 		assert.equal(stats.waitSampleCount, 3);
-		assert.equal(stats.avgWaitMs, 240_000); // (120k + 240k + 360k) / 3 = 240k (4 mnt)
+		assert.equal(stats.avgWaitMs, 240_000); // (120k + 240k + 360k) / 3 = 240k (cancelled dikecualikan)
 		assert.equal(stats.interviewSampleCount, 2);
 		assert.equal(stats.avgInterviewMs, 480_000); // (600k + 360k) / 2 = 480k (8 mnt)
 		assert.equal(stats.doneCount, 2);
 		assert.equal(stats.skippedCount, 1);
+		assert.equal(stats.cancelledCount, 1);
 	});
 
 	it('mengabaikan timestamp yang rusak atau terbalik (end < start)', () => {

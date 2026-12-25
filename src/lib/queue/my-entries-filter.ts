@@ -36,11 +36,11 @@ export interface SimpleStorageLike {
 }
 
 export function isHistoryQueueStatus(status: QueueEntryStatus): boolean {
-	return status === 'done' || status === 'skipped';
+	return status === 'done' || status === 'skipped' || status === 'cancelled';
 }
 
 export function canManuallyHideQueueEntry(status: QueueEntryStatus): boolean {
-	return status === 'done';
+	return status === 'done' || status === 'cancelled';
 }
 
 function parseIsoMs(iso: string | null | undefined): number | null {

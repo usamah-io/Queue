@@ -1,20 +1,26 @@
 <script lang="ts">
-	import { goto, invalidateAll } from '$app/navigation';
+	import { goto, invalidate } from '$app/navigation';
 	import {
 		ArrowRight,
+		CircleX,
 		Clock,
 		DoorClosed,
+		EllipsisVertical,
 		EyeOff,
 		Plus,
 		QrCode,
 		RotateCcw,
 		ShieldCheck,
 		Ticket,
+		Trash2,
 		TriangleAlert,
 		UserCheck,
 		Users,
 		X
 	} from '@lucide/svelte';
+	import DeleteEventDialog, {
+		type DeletableEventTarget
+	} from '#lib/components/DeleteEventDialog.svelte';
 	import EventStatusChip from '#lib/components/EventStatusChip.svelte';
 	import StatusChip from '#lib/components/StatusChip.svelte';
 	import {
@@ -23,7 +29,9 @@
 		readHiddenEntryIds,
 		saveHiddenEntryIds
 	} from '#lib/queue/my-entries-filter.ts';
+	import { canParticipantCancelStatus } from '#lib/queue/transitions.ts';
 	import { formatSupabaseError } from '#lib/supabase/errors.ts';
+	import type { DashboardMyEntry } from './+page.server.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -35,8 +43,93 @@
 	let creating = $state(false);
 	let createError = $state<string | null>(null);
 
+	// Menu kartu acara & dialog hapus acara (khusus admin)
+	let openMenuEventId = $state<string | null>(null);
+	let deleteEventTarget = $state<DeletableEventTarget | null>(null);
+
+	// Dialog konfirmasi batalkan antrian (peserta: status waiting / called)
+	let cancelDialogEl = $state<HTMLDialogElement | null>(null);
+	let pendingCancelEntry = $state<DashboardMyEntry | null>(null);
+	let cancellingEntry = $state(false);
+	let cancelEntryError = $state<string | null>(null);
+
 	// Daftar ID entri "Antrian Saya" yang disembunyikan manual (tersimpan per ID pengguna di localStorage)
 	let hiddenEntryIds = $state<string[]>([]);
+
+	$effect(() => {
+		if (!openMenuEventId || typeof window === 'undefined') return;
+		const closeMenu = () => {
+			openMenuEventId = null;
+		};
+		const handleKeyDown = (event: KeyboardEvent) => {
+			if (event.key === 'Escape') {
+				openMenuEventId = null;
+			}
+		};
+		window.addEventListener('click', closeMenu);
+		window.addEventListener('keydown', handleKeyDown);
+		return () => {
+			window.removeEventListener('click', closeMenu);
+			window.removeEventListener('keydown', handleKeyDown);
+		};
+	});
+
+	function toggleEventMenu(event: MouseEvent, eventId: string) {
+		event.stopPropagation();
+		openMenuEventId = openMenuEventId === eventId ? null : eventId;
+	}
+
+	function requestDeleteEvent(event: MouseEvent, target: DeletableEventTarget) {
+		event.stopPropagation();
+		openMenuEventId = null;
+		deleteEventTarget = target;
+	}
+
+	async function handleEventDeleted() {
+		await Promise.all([invalidate('app:dashboard'), invalidate('app:nav')]);
+	}
+
+	function openCancelEntryDialog(entry: DashboardMyEntry) {
+		pendingCancelEntry = entry;
+		cancelEntryError = null;
+		cancelDialogEl?.showModal();
+	}
+
+	function closeCancelEntryDialog() {
+		if (cancellingEntry) return;
+		cancelDialogEl?.close();
+		pendingCancelEntry = null;
+		cancelEntryError = null;
+	}
+
+	async function handleConfirmCancelEntry() {
+		if (!data.supabase || !pendingCancelEntry || cancellingEntry) return;
+
+		cancellingEntry = true;
+		cancelEntryError = null;
+
+		try {
+			const { error } = await data.supabase.rpc('cancel_my_entry', {
+				entry_id: pendingCancelEntry.id
+			});
+
+			if (error) {
+				cancelEntryError = formatSupabaseError(error, 'Gagal membatalkan antrian.');
+				return;
+			}
+
+			cancelDialogEl?.close();
+			pendingCancelEntry = null;
+			await Promise.all([invalidate('app:dashboard'), invalidate('app:nav')]);
+		} catch (err) {
+			cancelEntryError = formatSupabaseError(
+				err,
+				'Gagal menghubungi server untuk membatalkan antrian.'
+			);
+		} finally {
+			cancellingEntry = false;
+		}
+	}
 
 	$effect(() => {
 		if (typeof window === 'undefined') return;
@@ -122,7 +215,7 @@
 			}
 
 			dialogEl?.close();
-			await invalidateAll();
+			await Promise.all([invalidate('app:dashboard'), invalidate('app:nav')]);
 			if (created?.id) {
 				await goto(`/events/${created.id}`);
 			}
@@ -186,7 +279,38 @@
 								<span>Pewawancara</span>
 							{/if}
 						</span>
-						<EventStatusChip status={ev.status} />
+
+						<div class="event-card-top-right">
+							<EventStatusChip status={ev.status} />
+							{#if ev.role === 'admin'}
+								<div class="event-menu-wrap">
+									<button
+										type="button"
+										class="event-menu-trigger"
+										aria-label="Menu acara {ev.name}"
+										aria-haspopup="menu"
+										aria-expanded={openMenuEventId === ev.id}
+										onclick={(e) => toggleEventMenu(e, ev.id)}
+									>
+										<EllipsisVertical size={17} aria-hidden="true" />
+									</button>
+									{#if openMenuEventId === ev.id}
+										<div class="event-menu-popover" role="menu">
+											<button
+												type="button"
+												role="menuitem"
+												class="event-menu-item event-menu-item-danger"
+												onclick={(e) =>
+													requestDeleteEvent(e, { id: ev.id, name: ev.name })}
+											>
+												<Trash2 size={15} aria-hidden="true" />
+												<span>Hapus acara</span>
+											</button>
+										</div>
+									{/if}
+								</div>
+							{/if}
+						</div>
 					</div>
 
 					<div class="event-card-body">
@@ -291,6 +415,17 @@
 						</div>
 
 						<div class="entry-card-footer">
+							{#if canParticipantCancelStatus(entry.status)}
+								<button
+									type="button"
+									class="btn btn-danger-soft"
+									aria-label="Batalkan antrian {entry.eventName}"
+									onclick={() => openCancelEntryDialog(entry)}
+								>
+									<CircleX size={15} aria-hidden="true" />
+									<span>Batalkan Antrian</span>
+								</button>
+							{/if}
 							{#if canManuallyHideQueueEntry(entry.status)}
 								<button
 									type="button"
@@ -376,6 +511,76 @@
 			</button>
 		</div>
 	</form>
+</dialog>
+
+<!-- Dialog Konfirmasi Hapus Acara (Admin) -->
+<DeleteEventDialog
+	supabase={data.supabase}
+	event={deleteEventTarget}
+	onClose={() => (deleteEventTarget = null)}
+	onDeleted={handleEventDeleted}
+/>
+
+<!-- Dialog Konfirmasi Batalkan Antrian (Peserta) -->
+<dialog
+	bind:this={cancelDialogEl}
+	class="modal"
+	aria-labelledby="modal-cancel-entry-title"
+	oncancel={(e) => {
+		if (cancellingEntry) {
+			e.preventDefault();
+			return;
+		}
+		pendingCancelEntry = null;
+		cancelEntryError = null;
+	}}
+>
+	{#if pendingCancelEntry}
+		<div class="stack">
+			<div class="row-between">
+				<h2 id="modal-cancel-entry-title">Batalkan Antrian?</h2>
+				<button
+					type="button"
+					class="btn btn-soft btn-icon"
+					aria-label="Tutup dialog"
+					disabled={cancellingEntry}
+					onclick={closeCancelEntryDialog}
+				>
+					<X size={18} aria-hidden="true" />
+				</button>
+			</div>
+
+			<p class="muted" style="font-size: var(--text-sm);">
+				Anda akan membatalkan nomor antrian <strong>#{pendingCancelEntry.number}</strong> untuk
+				<strong>{pendingCancelEntry.eventName}</strong>. Jika Anda masuk lagi nanti saat acara masih
+				dibuka, Anda akan mendapat <strong>nomor baru di belakang antrian</strong>.
+			</p>
+
+			{#if cancelEntryError}
+				<div class="notice notice-error" role="alert">{cancelEntryError}</div>
+			{/if}
+
+			<div class="row" style="justify-content: flex-end;">
+				<button
+					type="button"
+					class="btn btn-secondary"
+					disabled={cancellingEntry}
+					onclick={closeCancelEntryDialog}
+				>
+					Kembali
+				</button>
+				<button
+					type="button"
+					class="btn btn-danger"
+					disabled={cancellingEntry}
+					onclick={handleConfirmCancelEntry}
+				>
+					<CircleX size={16} aria-hidden="true" />
+					<span>{cancellingEntry ? 'Membatalkan...' : 'Ya, Batalkan'}</span>
+				</button>
+			</div>
+		</div>
+	{/if}
 </dialog>
 
 <style>
@@ -493,6 +698,79 @@
 		justify-content: space-between;
 		gap: 0.5rem;
 		flex-wrap: wrap;
+	}
+
+	.event-card-top-right {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
+	}
+
+	.event-menu-wrap {
+		position: relative;
+	}
+
+	.event-menu-trigger {
+		width: var(--touch-min);
+		height: var(--touch-min);
+		min-width: var(--touch-min);
+		min-height: var(--touch-min);
+		margin: -0.35rem -0.45rem -0.35rem 0;
+		border: 0;
+		border-radius: var(--radius-pill);
+		background: transparent;
+		color: inherit;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		cursor: pointer;
+		transition: background-color 140ms ease;
+	}
+
+	.event-menu-trigger:hover {
+		background: rgba(28, 25, 23, 0.08);
+	}
+
+	.event-menu-trigger:focus-visible {
+		outline: 2px solid var(--color-ink);
+		outline-offset: 2px;
+	}
+
+	.event-menu-popover {
+		position: absolute;
+		top: calc(100% + 0.35rem);
+		right: 0;
+		z-index: 25;
+		min-width: 168px;
+		padding: 0.35rem;
+		border-radius: 16px;
+		background: var(--color-surface);
+		border: 1px solid var(--color-border);
+		box-shadow: var(--shadow-modal);
+	}
+
+	.event-menu-item {
+		width: 100%;
+		min-height: var(--touch-min);
+		padding: 0.5rem 0.75rem;
+		border: 0;
+		border-radius: 12px;
+		background: transparent;
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		font-size: var(--text-sm);
+		font-weight: 600;
+		cursor: pointer;
+		text-align: left;
+	}
+
+	.event-menu-item-danger {
+		color: var(--color-danger-ink);
+	}
+
+	.event-menu-item-danger:hover {
+		background: var(--color-danger-bg);
 	}
 
 	.role-pill {

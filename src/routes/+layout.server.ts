@@ -44,7 +44,13 @@ function readSafeAvatarUrl(metadata: Record<string, unknown> | undefined): strin
 	}
 }
 
-export const load: LayoutServerLoad = async ({ locals, cookies }) => {
+function pickSingle<T>(value: T | T[] | null | undefined): T | null {
+	if (!value) return null;
+	return Array.isArray(value) ? (value[0] ?? null) : value;
+}
+
+export const load: LayoutServerLoad = async ({ locals, cookies, depends }) => {
+	depends('app:nav');
 	const { session, user } = await locals.safeGetSession();
 
 	let managedEvents: NavManagedEvent[] = [];
@@ -52,45 +58,55 @@ export const load: LayoutServerLoad = async ({ locals, cookies }) => {
 
 	if (user && locals.supabase) {
 		try {
-			const [membersRes, entriesRes] = await Promise.all([
-				locals.supabase
-					.from('event_members')
-					.select('event_id, role')
-					.eq('user_id', user.id),
-				locals.supabase
-					.from('queue_entries')
-					.select('id', { count: 'exact', head: true })
-					.eq('user_id', user.id)
-			]);
+			const supabase = locals.supabase;
+			locals.timing.addSupabaseCalls(2);
+
+			const [membersRes, entriesRes] = await locals.timing.measure(
+				'layout_db',
+				'2 queries (1 wave)',
+				() =>
+					Promise.all([
+						supabase
+							.from('event_members')
+							.select('event_id, role, events!inner(id, name, code, status, created_at)')
+							.eq('user_id', user.id),
+						supabase
+							.from('queue_entries')
+							.select('id', { count: 'exact', head: true })
+							.eq('user_id', user.id)
+							.neq('status', 'cancelled')
+					])
+			);
 
 			if (!entriesRes.error && typeof entriesRes.count === 'number') {
 				participantCount = entriesRes.count;
 			}
 
 			if (!membersRes.error && membersRes.data && membersRes.data.length > 0) {
-				const roleByEvent = new Map<string, EventMemberRole>();
-				const eventIds: string[] = [];
-				for (const row of membersRes.data) {
-					roleByEvent.set(row.event_id, row.role);
-					eventIds.push(row.event_id);
-				}
+				const rows = membersRes.data
+					.map((row) => {
+						const ev = pickSingle(row.events);
+						if (!ev) return null;
+						return {
+							id: ev.id,
+							name: ev.name,
+							code: ev.code,
+							status: ev.status,
+							role: row.role,
+							createdAt: ev.created_at
+						};
+					})
+					.filter((item): item is NavManagedEvent & { createdAt: string } => item !== null)
+					.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+					.slice(0, 8);
 
-				const eventsRes = await locals.supabase
-					.from('events')
-					.select('id, name, code, status, created_at')
-					.in('id', eventIds)
-					.order('created_at', { ascending: false })
-					.limit(8);
-
-				if (!eventsRes.error && eventsRes.data) {
-					managedEvents = eventsRes.data.map((ev) => ({
-						id: ev.id,
-						name: ev.name,
-						code: ev.code,
-						status: ev.status,
-						role: roleByEvent.get(ev.id) ?? 'interviewer'
-					}));
-				}
+				managedEvents = rows.map(({ id, name, code, status, role }) => ({
+					id,
+					name,
+					code,
+					status,
+					role
+				}));
 			}
 		} catch {
 			// Jangan gagalkan render bila migrasi SQL belum dijalankan di proyek Supabase.

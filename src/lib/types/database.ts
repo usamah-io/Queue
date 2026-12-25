@@ -10,7 +10,13 @@ export type EventStatus = 'open' | 'closed';
 
 export type EventMemberRole = 'admin' | 'interviewer';
 
-export type QueueEntryStatus = 'waiting' | 'called' | 'in_progress' | 'done' | 'skipped';
+export type QueueEntryStatus =
+	| 'waiting'
+	| 'called'
+	| 'in_progress'
+	| 'done'
+	| 'skipped'
+	| 'cancelled';
 
 export type ProfileRow = {
 	id: string;
@@ -292,6 +298,12 @@ export type Database = {
 					entry_id: string;
 					new_status: QueueEntryStatus;
 					room_id?: string | null;
+				};
+				Returns: QueueEntryRow;
+			};
+			cancel_my_entry: {
+				Args: {
+					entry_id: string;
 				};
 				Returns: QueueEntryRow;
 			};

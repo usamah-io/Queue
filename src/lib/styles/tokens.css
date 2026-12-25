@@ -104,6 +104,10 @@
 	--status-skipped-ink: #74193b;
 	--status-skipped-border: #f0b5c9;
 
+	--status-cancelled-bg: #ebe7df;
+	--status-cancelled-ink: #44403c;
+	--status-cancelled-border: #d4cdc0;
+
 	/* Status acara (open / closed) */
 	--event-open-bg: #d6f0e0;
 	--event-open-ink: #114b2c;

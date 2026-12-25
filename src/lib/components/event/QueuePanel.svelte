@@ -155,7 +155,8 @@
 		{ key: 'called', label: 'Dipanggil' },
 		{ key: 'in_progress', label: 'Sedang' },
 		{ key: 'skipped', label: 'Dilewati' },
-		{ key: 'done', label: 'Selesai' }
+		{ key: 'done', label: 'Selesai' },
+		{ key: 'cancelled', label: 'Dibatalkan' }
 	];
 
 	function filterCount(key: FilterKey): number {
@@ -205,6 +206,9 @@
 	}
 
 	function waitDurationText(entry: QueueEntryRow): string | null {
+		if (entry.status === 'cancelled') {
+			return null;
+		}
 		if (entry.status === 'waiting') {
 			const elapsed = calculateElapsedMs(entry.checked_in_at, nowMs);
 			return elapsed !== null ? `Menunggu ${formatDurationCompact(elapsed)}` : null;
@@ -676,7 +680,7 @@
 						</div>
 
 						<!-- Bagian Link Rapat Online (Khusus Staf; Peserta hanya melihat saat called/in_progress) -->
-						{#if entry.status !== 'done' || savedLink}
+						{#if (entry.status !== 'done' && entry.status !== 'cancelled') || savedLink}
 							<div class="link-bar">
 								{#if isEditingLink}
 									<form class="link-form" onsubmit={(e) => handleSaveLink(e, entry.id)}>

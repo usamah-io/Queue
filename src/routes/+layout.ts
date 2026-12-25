@@ -2,6 +2,7 @@ import { createBrowserClient, createServerClient, isBrowser } from '@supabase/ss
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { LayoutLoad } from './$types';
 import { getSupabasePublicCredentials } from '#lib/supabase/config.ts';
+import { getBrowserCookieOptions } from '#lib/supabase/cookies.ts';
 import type { Database } from '#lib/types/database.ts';
 
 export const load: LayoutLoad = async ({ data, depends, fetch }) => {
@@ -13,7 +14,8 @@ export const load: LayoutLoad = async ({ data, depends, fetch }) => {
 	if (credentials) {
 		supabase = isBrowser()
 			? createBrowserClient<Database>(credentials.url, credentials.publishableKey, {
-					global: { fetch }
+					global: { fetch },
+					cookieOptions: getBrowserCookieOptions(window.location.protocol)
 				})
 			: createServerClient<Database>(credentials.url, credentials.publishableKey, {
 					global: { fetch },
