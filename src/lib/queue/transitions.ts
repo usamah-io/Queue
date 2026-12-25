@@ -42,19 +42,27 @@ export interface ReCheckInResult {
 	called_at: string | null;
 	started_at: string | null;
 	finished_at: string | null;
+	hidden_by_participant_at: string | null;
 }
 
 /**
  * Fungsi murni yang memodelkan aturan penomoran & re-check-in pada RPC `check_in`:
  * - Belum ada entri -> entri baru di belakang (`maxNumber + 1`), status `waiting`, `checked_in_at = nowIso`.
  * - Sudah ada entri berstatus `cancelled` -> nomor BARU di belakang (`maxNumber + 1`),
- *   `checked_in_at = nowIso`, status `waiting`, reset room/timestamp panggilan.
+ *   `checked_in_at = nowIso`, status `waiting`, reset room/timestamp panggilan & `hidden_by_participant_at`.
  * - Sudah ada entri dengan status lain -> kembalikan entri lama apa adanya (cegah check-in ganda).
  */
 export function resolveCheckInResult(
 	existingEntry: Pick<
 		QueueEntryRow,
-		'number' | 'status' | 'checked_in_at' | 'room_id' | 'called_at' | 'started_at' | 'finished_at'
+		| 'number'
+		| 'status'
+		| 'checked_in_at'
+		| 'room_id'
+		| 'called_at'
+		| 'started_at'
+		| 'finished_at'
+		| 'hidden_by_participant_at'
 	> | null,
 	allEventNumbers: readonly number[],
 	nowIso: string
@@ -71,7 +79,8 @@ export function resolveCheckInResult(
 			room_id: null,
 			called_at: null,
 			started_at: null,
-			finished_at: null
+			finished_at: null,
+			hidden_by_participant_at: null
 		};
 	}
 
@@ -84,7 +93,8 @@ export function resolveCheckInResult(
 			room_id: null,
 			called_at: null,
 			started_at: null,
-			finished_at: null
+			finished_at: null,
+			hidden_by_participant_at: null
 		};
 	}
 
@@ -96,6 +106,7 @@ export function resolveCheckInResult(
 		room_id: existingEntry.room_id,
 		called_at: existingEntry.called_at,
 		started_at: existingEntry.started_at,
-		finished_at: existingEntry.finished_at
+		finished_at: existingEntry.finished_at,
+		hidden_by_participant_at: existingEntry.hidden_by_participant_at ?? null
 	};
 }

@@ -6,10 +6,8 @@
 		Clock,
 		DoorClosed,
 		EllipsisVertical,
-		EyeOff,
 		Plus,
 		QrCode,
-		RotateCcw,
 		ShieldCheck,
 		Ticket,
 		Trash2,
@@ -24,7 +22,7 @@
 	import EventStatusChip from '#lib/components/EventStatusChip.svelte';
 	import StatusChip from '#lib/components/StatusChip.svelte';
 	import {
-		canManuallyHideQueueEntry,
+		canClearQueueHistoryEntry,
 		filterMyQueueEntries,
 		readHiddenEntryIds,
 		saveHiddenEntryIds
@@ -53,8 +51,15 @@
 	let cancellingEntry = $state(false);
 	let cancelEntryError = $state<string | null>(null);
 
-	// Daftar ID entri "Antrian Saya" yang disembunyikan manual (tersimpan per ID pengguna di localStorage)
+	// Daftar ID entri "Antrian Saya" tersembunyi lokal (kompatibilitas lama) & status pembersihan lintas perangkat
 	let hiddenEntryIds = $state<string[]>([]);
+	let clearingEntryId = $state<string | null>(null);
+	let historyActionError = $state<string | null>(null);
+
+	// Dialog konfirmasi "Bersihkan Riwayat" massal
+	let clearHistoryDialogEl = $state<HTMLDialogElement | null>(null);
+	let clearingAllHistory = $state(false);
+	let clearAllHistoryError = $state<string | null>(null);
 
 	$effect(() => {
 		if (!openMenuEventId || typeof window === 'undefined') return;
@@ -143,19 +148,89 @@
 		})
 	);
 
-	function handleHideCompletedEntry(entryId: string) {
-		if (hiddenEntryIds.includes(entryId)) return;
-		const next = [...hiddenEntryIds, entryId];
-		hiddenEntryIds = next;
-		if (typeof window !== 'undefined') {
-			saveHiddenEntryIds(window.localStorage, data.currentUserId, next);
+	async function handleClearSingleHistoryEntry(entryId: string) {
+		if (!data.supabase || clearingEntryId || clearingAllHistory) return;
+
+		clearingEntryId = entryId;
+		historyActionError = null;
+
+		try {
+			const { error } = await data.supabase.rpc('hide_my_queue_entry', {
+				entry_id: entryId
+			});
+
+			if (error) {
+				historyActionError = formatSupabaseError(
+					error,
+					'Gagal membersihkan riwayat antrian.'
+				);
+				return;
+			}
+
+			if (hiddenEntryIds.includes(entryId)) {
+				const next = hiddenEntryIds.filter((id) => id !== entryId);
+				hiddenEntryIds = next;
+				if (typeof window !== 'undefined') {
+					saveHiddenEntryIds(window.localStorage, data.currentUserId, next);
+				}
+			}
+
+			await Promise.all([invalidate('app:dashboard'), invalidate('app:nav')]);
+		} catch (err) {
+			historyActionError = formatSupabaseError(
+				err,
+				'Gagal menghubungi server untuk membersihkan riwayat antrian.'
+			);
+		} finally {
+			clearingEntryId = null;
 		}
 	}
 
-	function handleRestoreHiddenEntries() {
-		hiddenEntryIds = [];
-		if (typeof window !== 'undefined') {
-			saveHiddenEntryIds(window.localStorage, data.currentUserId, []);
+	function openClearHistoryDialog() {
+		clearAllHistoryError = null;
+		historyActionError = null;
+		clearHistoryDialogEl?.showModal();
+	}
+
+	function closeClearHistoryDialog() {
+		if (clearingAllHistory) return;
+		clearHistoryDialogEl?.close();
+		clearAllHistoryError = null;
+	}
+
+	async function handleConfirmClearAllHistory() {
+		if (!data.supabase || clearingAllHistory) return;
+
+		clearingAllHistory = true;
+		clearAllHistoryError = null;
+
+		try {
+			const { error } = await data.supabase.rpc('clear_my_queue_history');
+
+			if (error) {
+				clearAllHistoryError = formatSupabaseError(
+					error,
+					'Gagal membersihkan riwayat antrian.'
+				);
+				return;
+			}
+
+			if (hiddenEntryIds.length > 0) {
+				hiddenEntryIds = [];
+				if (typeof window !== 'undefined') {
+					saveHiddenEntryIds(window.localStorage, data.currentUserId, []);
+				}
+			}
+
+			clearHistoryDialogEl?.close();
+			await Promise.all([invalidate('app:dashboard'), invalidate('app:nav')]);
+		} catch (err) {
+			clearAllHistoryError = formatSupabaseError(
+				err,
+				'Gagal menghubungi server untuk membersihkan riwayat antrian.'
+			);
+		} finally {
+			clearingAllHistory = false;
 		}
 	}
 
@@ -357,22 +432,36 @@
 		<div class="row-between">
 			<div class="stack-xs">
 				<h2 id="heading-antrian-saya">Antrian Saya</h2>
-				<p class="muted section-sub">Antrian interview yang Anda ikuti sebagai peserta.</p>
+				<p class="muted section-sub">
+					Antrian interview yang Anda ikuti sebagai peserta. Riwayat selesai otomatis dibersihkan
+					setelah 24 jam.
+				</p>
 			</div>
 			<div class="row" style="gap: 0.5rem;">
-				{#if filteredMyEntries.hiddenManuallyCount > 0}
+				{#if filteredMyEntries.clearableVisibleCount > 0}
 					<button
 						type="button"
 						class="btn btn-soft"
-						onclick={handleRestoreHiddenEntries}
+						disabled={Boolean(clearingEntryId) || clearingAllHistory}
+						onclick={openClearHistoryDialog}
 					>
-						<RotateCcw size={15} aria-hidden="true" />
-						<span>Tampilkan tersembunyi ({filteredMyEntries.hiddenManuallyCount})</span>
+						<Trash2 size={15} aria-hidden="true" />
+						<span>Bersihkan Riwayat</span>
 					</button>
 				{/if}
 				<span class="chip">{filteredMyEntries.visibleEntries.length} antrian</span>
 			</div>
 		</div>
+
+		{#if historyActionError}
+			<div class="notice notice-error" role="alert">
+				<div class="notice-title">
+					<TriangleAlert size={18} aria-hidden="true" />
+					<span>Gagal membersihkan riwayat</span>
+				</div>
+				<p>{historyActionError}</p>
+			</div>
+		{/if}
 
 		{#if filteredMyEntries.visibleEntries.length === 0}
 			<div class="empty-card">
@@ -426,15 +515,16 @@
 									<span>Batalkan Antrian</span>
 								</button>
 							{/if}
-							{#if canManuallyHideQueueEntry(entry.status)}
+							{#if canClearQueueHistoryEntry(entry.status, entry.eventStatus)}
 								<button
 									type="button"
 									class="btn btn-secondary"
-									aria-label="Sembunyikan riwayat antrian {entry.eventName}"
-									onclick={() => handleHideCompletedEntry(entry.id)}
+									aria-label="Bersihkan riwayat antrian {entry.eventName}"
+									disabled={clearingEntryId === entry.id || clearingAllHistory}
+									onclick={() => handleClearSingleHistoryEntry(entry.id)}
 								>
-									<EyeOff size={15} aria-hidden="true" />
-									<span>Sembunyikan</span>
+									<Trash2 size={15} aria-hidden="true" />
+									<span>{clearingEntryId === entry.id ? 'Membersihkan...' : 'Bersihkan'}</span>
 								</button>
 							{/if}
 							<a class="btn btn-soft entry-open-btn" href="/e/{entry.eventCode}">
@@ -520,6 +610,65 @@
 	onClose={() => (deleteEventTarget = null)}
 	onDeleted={handleEventDeleted}
 />
+
+<!-- Dialog Konfirmasi Bersihkan Riwayat Antrian (Peserta) -->
+<dialog
+	bind:this={clearHistoryDialogEl}
+	class="modal"
+	aria-labelledby="modal-clear-history-title"
+	oncancel={(e) => {
+		if (clearingAllHistory) {
+			e.preventDefault();
+			return;
+		}
+		clearAllHistoryError = null;
+	}}
+>
+	<div class="stack">
+		<div class="row-between">
+			<h2 id="modal-clear-history-title">Bersihkan Riwayat Antrian?</h2>
+			<button
+				type="button"
+				class="btn btn-soft btn-icon"
+				aria-label="Tutup dialog"
+				disabled={clearingAllHistory}
+				onclick={closeClearHistoryDialog}
+			>
+				<X size={18} aria-hidden="true" />
+			</button>
+		</div>
+
+		<p class="muted" style="font-size: var(--text-sm);">
+			Sebanyak <strong>{filteredMyEntries.clearableVisibleCount} riwayat antrian</strong> yang sudah
+			selesai atau dibatalkan akan dibersihkan dari daftar Anda di semua perangkat. Data laporan
+			panitia dan aturan check-in acara tetap aman.
+		</p>
+
+		{#if clearAllHistoryError}
+			<div class="notice notice-error" role="alert">{clearAllHistoryError}</div>
+		{/if}
+
+		<div class="row" style="justify-content: flex-end;">
+			<button
+				type="button"
+				class="btn btn-secondary"
+				disabled={clearingAllHistory}
+				onclick={closeClearHistoryDialog}
+			>
+				Batal
+			</button>
+			<button
+				type="button"
+				class="btn btn-primary"
+				disabled={clearingAllHistory}
+				onclick={handleConfirmClearAllHistory}
+			>
+				<Trash2 size={16} aria-hidden="true" />
+				<span>{clearingAllHistory ? 'Membersihkan...' : 'Ya, Bersihkan'}</span>
+			</button>
+		</div>
+	</div>
+</dialog>
 
 <!-- Dialog Konfirmasi Batalkan Antrian (Peserta) -->
 <dialog

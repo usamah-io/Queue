@@ -55,7 +55,7 @@ describe('resolveCheckInResult (logika nomor ulang setelah batal)', () => {
 		assert.equal(res.checked_in_at, nowIso);
 	});
 
-	it('memberi nomor BARU di belakang (max+1) dan checked_in_at baru saat check-in lagi setelah cancelled', () => {
+	it('memberi nomor BARU di belakang (max+1), checked_in_at baru, dan reset hidden_by_participant_at saat check-in lagi setelah cancelled', () => {
 		const cancelledEntry = {
 			number: 2,
 			status: 'cancelled' as const,
@@ -63,7 +63,8 @@ describe('resolveCheckInResult (logika nomor ulang setelah batal)', () => {
 			room_id: 'room-1',
 			called_at: '2026-12-25T08:15:00.000Z',
 			started_at: null,
-			finished_at: '2026-12-25T08:16:00.000Z'
+			finished_at: '2026-12-25T08:16:00.000Z',
+			hidden_by_participant_at: '2026-12-25T08:20:00.000Z'
 		};
 
 		const res = resolveCheckInResult(cancelledEntry, [1, 2, 3, 4], nowIso);
@@ -75,6 +76,7 @@ describe('resolveCheckInResult (logika nomor ulang setelah batal)', () => {
 		assert.equal(res.called_at, null);
 		assert.equal(res.started_at, null);
 		assert.equal(res.finished_at, null);
+		assert.equal(res.hidden_by_participant_at, null);
 	});
 
 	it('tetap memberi nomor baru (max+1) walau peserta yang batal adalah satu-satunya entri di acara', () => {

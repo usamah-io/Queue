@@ -74,7 +74,7 @@ export const load: LayoutServerLoad = async ({ locals, cookies, depends }) => {
 							.from('queue_entries')
 							.select('id', { count: 'exact', head: true })
 							.eq('user_id', user.id)
-							.neq('status', 'cancelled')
+							.in('status', ['waiting', 'called', 'in_progress'])
 					])
 			);
 

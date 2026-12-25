@@ -61,9 +61,10 @@ Transisi di luar daftar di atas ditolak oleh database.
 
 ### Peserta
 - Memindai QR acara (`/e/<code>`) dan masuk menggunakan akun Google.
-- Melakukan check-in saat acara berstatus `open` dan mendapatkan nomor urut berdasarkan waktu server (maksimal satu check-in per akun per acara; check-in ulang mengembalikan entri yang sudah ada).
+- Melakukan check-in saat acara berstatus `open` dan mendapatkan nomor urut berdasarkan waktu server (maksimal satu check-in per akun per acara; check-in ulang mengembalikan entri yang sudah ada, kecuali bila status sebelumnya `cancelled` maka mendapat nomor baru di belakang).
 - Melihat posisi, status antrian real-time dirinya, dan daftar ringkas seluruh peserta acara tersebut (hanya nomor urut, `display_name`, status, dan room).
-- Melihat tautan Google Meet miliknya hanya ketika statusnya `called` atau `in_progress`.
+- Melihat tautan rapat online miliknya hanya ketika statusnya `called` atau `in_progress`.
+- Membersihkan riwayat antrian yang sudah selesai (`done`), dibatalkan (`cancelled`), atau dilewati pada acara tertutup (`skipped` + `closed`) dari daftar "Antrian Saya" secara permanen lintas perangkat (via `hidden_by_participant_at`, tanpa menghapus baris database), serta penyembunyian otomatis setelah 24 jam.
 
 ## 6. Aturan Bisnis & Privasi Data
 

@@ -360,6 +360,10 @@ a:focus-visible {
 	display: flex;
 	flex-direction: column;
 	gap: 0.4rem;
+	max-width: 100%;
+	min-width: 0;
+	overflow-wrap: anywhere;
+	word-break: break-word;
 }
 
 .notice-error {
@@ -455,7 +459,11 @@ dialog.modal {
 	color: var(--color-ink);
 	padding: var(--space-6);
 	width: min(480px, calc(100vw - 2rem));
-	max-width: 100%;
+	max-width: calc(100vw - 2rem);
+	max-height: calc(100dvh - 2rem);
+	overflow-y: auto;
+	overflow-x: hidden;
+	box-sizing: border-box;
 	box-shadow: var(--shadow-modal);
 }
 

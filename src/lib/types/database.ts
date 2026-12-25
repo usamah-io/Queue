@@ -75,6 +75,7 @@ export type QueueEntryRow = {
 	called_at: string | null;
 	started_at: string | null;
 	finished_at: string | null;
+	hidden_by_participant_at?: string | null;
 };
 
 export type EntryLinkRow = {
@@ -202,6 +203,7 @@ export type Database = {
 					called_at?: string | null;
 					started_at?: string | null;
 					finished_at?: string | null;
+					hidden_by_participant_at?: string | null;
 				};
 				Update: {
 					id?: string;
@@ -215,6 +217,7 @@ export type Database = {
 					called_at?: string | null;
 					started_at?: string | null;
 					finished_at?: string | null;
+					hidden_by_participant_at?: string | null;
 				};
 				Relationships: [
 					{
@@ -306,6 +309,16 @@ export type Database = {
 					entry_id: string;
 				};
 				Returns: QueueEntryRow;
+			};
+			hide_my_queue_entry: {
+				Args: {
+					entry_id: string;
+				};
+				Returns: QueueEntryRow;
+			};
+			clear_my_queue_history: {
+				Args: Record<string, never>;
+				Returns: number;
 			};
 			assign_meet_link: {
 				Args: {

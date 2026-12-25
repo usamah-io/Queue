@@ -27,6 +27,7 @@ export interface DashboardMyEntry {
 	checkedInAt: string;
 	calledAt: string | null;
 	finishedAt: string | null;
+	hiddenByParticipantAt: string | null;
 }
 
 function readDisplayName(metadata: Record<string, unknown> | undefined): string {
@@ -62,6 +63,15 @@ function pickSingle<T>(value: T | T[] | null | undefined): T | null {
 	return Array.isArray(value) ? (value[0] ?? null) : value;
 }
 
+function isMissingHiddenColumnError(err: { code?: string; message?: string } | null): boolean {
+	if (!err) return false;
+	const code = err.code ?? '';
+	const message = (err.message ?? '').toLowerCase();
+	return (
+		(code === '42703' || code === 'PGRST204') && message.includes('hidden_by_participant_at')
+	);
+}
+
 export const load: PageServerLoad = async ({ locals, depends }) => {
 	depends('app:dashboard');
 	const { user } = await locals.safeGetSession();
@@ -78,7 +88,9 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 		const supabase = locals.supabase;
 		locals.timing.addSupabaseCalls(2);
 
-		// 1 gelombang paralel tunggal dengan PostgREST embedded join (tanpa waterfall 3 tahap)
+		// 1 gelombang paralel tunggal dengan PostgREST embedded join (tanpa waterfall 3 tahap).
+		// Catatan: gunakan `rooms(id)` alih-alih `rooms(count)` karena migrasi 0004 membatasi
+		// hak SELECT `public.rooms` per kolom (tanpa `default_meet_link`) sehingga `COUNT(*)` ditolak 42501.
 		const [membersRes, myEntriesRes] = await locals.timing.measure(
 			'dashboard_db',
 			'2 queries (1 wave)',
@@ -87,9 +99,43 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 					supabase
 						.from('event_members')
 						.select(
-							'event_id, role, events!inner(id, code, name, status, created_at, rooms(count), queue_entries(status))'
+							'event_id, role, events!inner(id, code, name, status, created_at, rooms(id), queue_entries(status))'
 						)
 						.eq('user_id', user.id),
+					supabase
+						.from('queue_entries')
+						.select(
+							'id, event_id, number, display_name, status, room_id, checked_in_at, called_at, finished_at, hidden_by_participant_at, events!inner(code, name, status), rooms(name)'
+						)
+						.eq('user_id', user.id)
+						.or('hidden_by_participant_at.is.null,status.in.(waiting,called,in_progress)')
+						.order('checked_in_at', { ascending: false })
+				])
+		);
+
+		// Fallback aman bila migrasi 0006 (hidden_by_participant_at) belum dijalankan di Supabase
+		let resolvedMyEntriesData: Array<{
+			id: string;
+			event_id: string;
+			number: number;
+			display_name: string;
+			status: QueueEntryStatus;
+			room_id: string | null;
+			checked_in_at: string;
+			called_at: string | null;
+			finished_at: string | null;
+			hidden_by_participant_at?: string | null;
+			events: { code: string; name: string; status: EventStatus } | { code: string; name: string; status: EventStatus }[] | null;
+			rooms: { name: string } | { name: string }[] | null;
+		}> | null = myEntriesRes.data;
+		let resolvedMyEntriesError = myEntriesRes.error;
+
+		if (isMissingHiddenColumnError(myEntriesRes.error)) {
+			locals.timing.addSupabaseCalls(1);
+			const fallbackMyEntriesRes = await locals.timing.measure(
+				'dashboard_my_entries_fallback',
+				'fallback without 0006',
+				async () =>
 					supabase
 						.from('queue_entries')
 						.select(
@@ -97,24 +143,25 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 						)
 						.eq('user_id', user.id)
 						.order('checked_in_at', { ascending: false })
-				])
-		);
+			);
+			resolvedMyEntriesData = fallbackMyEntriesRes.data;
+			resolvedMyEntriesError = fallbackMyEntriesRes.error;
+		}
 
 		if (membersRes.error) {
 			loadError = formatSupabaseError(membersRes.error, 'Gagal memuat daftar acara yang dikelola.');
-		} else if (myEntriesRes.error) {
-			loadError = formatSupabaseError(myEntriesRes.error, 'Gagal memuat daftar antrian Anda.');
+		} else if (resolvedMyEntriesError) {
+			loadError = formatSupabaseError(
+				resolvedMyEntriesError,
+				'Gagal memuat daftar antrian Anda.'
+			);
 		} else {
 			managedEvents = (membersRes.data ?? [])
 				.map((member) => {
 					const ev = pickSingle(member.events);
 					if (!ev) return null;
 
-					const roomAgg = Array.isArray(ev.rooms) ? ev.rooms[0] : ev.rooms;
-					const roomCount =
-						roomAgg && typeof roomAgg === 'object' && 'count' in roomAgg && typeof roomAgg.count === 'number'
-							? roomAgg.count
-							: 0;
+					const roomCount = Array.isArray(ev.rooms) ? ev.rooms.length : 0;
 
 					const entryStatuses = Array.isArray(ev.queue_entries) ? ev.queue_entries : [];
 					const entryCount = entryStatuses.filter((row) => row.status !== 'cancelled').length;
@@ -133,7 +180,7 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 				.filter((item): item is DashboardManagedEvent => item !== null)
 				.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
-			myEntries = (myEntriesRes.data ?? []).map((entry) => {
+			myEntries = (resolvedMyEntriesData ?? []).map((entry) => {
 				const ev = pickSingle(entry.events);
 				const room = pickSingle(entry.rooms);
 				return {
@@ -148,7 +195,8 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 					roomName: room?.name ?? null,
 					checkedInAt: entry.checked_in_at,
 					calledAt: entry.called_at,
-					finishedAt: entry.finished_at
+					finishedAt: entry.finished_at,
+					hiddenByParticipantAt: entry.hidden_by_participant_at ?? null
 				};
 			});
 		}
