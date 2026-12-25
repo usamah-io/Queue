@@ -17,6 +17,7 @@ export type MeetingLinkValidationResult =
 
 const SUBDOMAIN_LABEL_REGEX = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const SAFE_PATH_AND_QUERY_REGEX = /^\/[A-Za-z0-9._/?=&%+#-]+$/;
+const HAS_SCHEME_REGEX = /^[a-z][a-z0-9+.-]*:/i;
 
 export function isAllowedMeetingHost(hostname: string): boolean {
 	const host = hostname.trim().toLowerCase();
@@ -52,7 +53,23 @@ export function getMeetingProviderLabel(url: string): 'Google Meet' | 'Zoom' {
 }
 
 /**
+ * Menambahkan awalan `https://` secara otomatis bila pengguna menempelkan tautan rapat
+ * tanpa skema protokol (mis. hasil salin dari aplikasi Google Meet di Android:
+ * `meet.google.com/abc-defg-hij` atau `us02web.zoom.us/j/...`).
+ * Skema eksplisit lain seperti `http://` atau `javascript:` TIDAK diubah agar tetap ditolak.
+ */
+export function normalizeMeetingLinkInput(raw: string | null | undefined): string {
+	const trimmed = (raw ?? '').trim();
+	if (!trimmed) return '';
+	if (HAS_SCHEME_REGEX.test(trimmed) || trimmed.startsWith('//') || /[\s\\]/.test(trimmed)) {
+		return trimmed;
+	}
+	return `https://${trimmed}`;
+}
+
+/**
  * Validasi tautan rapat online (HTTPS Google Meet atau Zoom).
+ * Menerima input dengan atau tanpa awalan `https://` (selalu menormalkan hasil ke `https://...`).
  */
 export function validateMeetingLink(raw: string | null | undefined): MeetingLinkValidationResult {
 	const trimmed = (raw ?? '').trim();
@@ -60,24 +77,26 @@ export function validateMeetingLink(raw: string | null | undefined): MeetingLink
 		return { valid: false, error: 'Tautan rapat tidak boleh kosong.' };
 	}
 
-	if (trimmed.length < MEETING_LINK_MIN_LENGTH || trimmed.length > MEETING_LINK_MAX_LENGTH) {
+	if (/[\s\\]/.test(trimmed)) {
+		return { valid: false, error: 'Tautan rapat tidak boleh mengandung spasi atau backslash.' };
+	}
+
+	const normalized = normalizeMeetingLinkInput(trimmed);
+
+	if (normalized.length < MEETING_LINK_MIN_LENGTH || normalized.length > MEETING_LINK_MAX_LENGTH) {
 		return {
 			valid: false,
 			error: `Panjang tautan rapat harus antara ${MEETING_LINK_MIN_LENGTH} hingga ${MEETING_LINK_MAX_LENGTH} karakter.`
 		};
 	}
 
-	if (/[\s\\]/.test(trimmed)) {
-		return { valid: false, error: 'Tautan rapat tidak boleh mengandung spasi atau backslash.' };
-	}
-
 	let parsed: URL;
 	try {
-		parsed = new URL(trimmed);
+		parsed = new URL(normalized);
 	} catch {
 		return {
 			valid: false,
-			error: 'Format tautan tidak valid. Gunakan URL lengkap yang diawali https://.'
+			error: 'Format tautan tidak valid. Contoh: meet.google.com/abc-defg-hij atau https://us02web.zoom.us/j/...'
 		};
 	}
 
@@ -106,11 +125,18 @@ export function validateMeetingLink(raw: string | null | undefined): MeetingLink
 
 	return {
 		valid: true,
-		url: trimmed,
-		provider: getMeetingProviderLabel(trimmed)
+		url: normalized,
+		provider: getMeetingProviderLabel(normalized)
 	};
 }
 
+/**
+ * Validasi ketat untuk tautan yang sudah tersimpan di database sebelum dirender ke atribut `href`.
+ * Mewajibkan awalan eksplisit `https://`.
+ */
 export function isSafeMeetingUrl(link: string | null | undefined): link is string {
-	return validateMeetingLink(link).valid;
+	if (typeof link !== 'string') return false;
+	const trimmed = link.trim();
+	if (!trimmed.toLowerCase().startsWith('https://')) return false;
+	return validateMeetingLink(trimmed).valid;
 }

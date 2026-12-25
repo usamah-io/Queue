@@ -55,6 +55,15 @@
 	let knownEntryIds = new Set<string>();
 	let initializedKnownEntries = false;
 
+	// Kunci sinkronisasi berbasis referensi agar refresh auth di latar belakang (invalidate('supabase:auth'))
+	// tidak menimpa balik `liveEntries` atau memicu teardown/re-subscribe Realtime.
+	const supabaseClient = $derived(data.supabase);
+	const activeEventId = $derived(data.event.id);
+	const activeUserId = $derived(data.currentUserId);
+	let syncedEventId: string | null = null;
+	let syncedEntriesRef: QueueEntryRow[] | null = null;
+	let syncedLinksRef: Record<string, string> | null = null;
+
 	const STATUS_ORDER: QueueEntryStatus[] = [
 		'waiting',
 		'called',
@@ -65,12 +74,48 @@
 	];
 
 	$effect(() => {
-		const sorted = sortQueueEntries(data.entries);
-		liveEntries = sorted;
-		liveEntryLinks = { ...data.entryLinks };
-		knownEntryIds = new Set(sorted.map((entry) => entry.id));
-		initializedKnownEntries = true;
+		const nextEventId = data.event.id;
+		const nextEntries = data.entries;
+		const nextLinks = data.entryLinks;
+
+		if (nextEventId !== syncedEventId || nextEntries !== syncedEntriesRef) {
+			syncedEventId = nextEventId;
+			syncedEntriesRef = nextEntries;
+			const sorted = sortQueueEntries(nextEntries);
+			liveEntries = sorted;
+			knownEntryIds = new Set(sorted.map((entry) => entry.id));
+			initializedKnownEntries = true;
+		}
+
+		if (nextLinks !== syncedLinksRef) {
+			syncedLinksRef = nextLinks;
+			liveEntryLinks = { ...nextLinks };
+		}
 	});
+
+	async function refreshLiveQueueSnapshot() {
+		const supabase = supabaseClient;
+		const eventId = activeEventId;
+		if (!supabase || !eventId) return;
+		try {
+			const { data: rows, error } = await supabase
+				.from('queue_entries')
+				.select(
+					'id, event_id, user_id, number, display_name, status, room_id, checked_in_at, called_at, started_at, finished_at'
+				)
+				.eq('event_id', eventId)
+				.order('number', { ascending: true });
+
+			if (!error && rows) {
+				const sorted = sortQueueEntries(rows);
+				liveEntries = sorted;
+				knownEntryIds = new Set(sorted.map((entry) => entry.id));
+				await refreshAllEntryLinks(sorted.map((entry) => entry.id));
+			}
+		} catch {
+			// Abaikan kegagalan jaringan sementara
+		}
+	}
 
 	async function refreshEntryLink(entryId: string) {
 		if (!data.supabase) return;
@@ -110,9 +155,9 @@
 	}
 
 	$effect(() => {
-		const supabase = data.supabase;
-		const eventId = data.event.id;
-		const userId = data.currentUserId;
+		const supabase = supabaseClient;
+		const eventId = activeEventId;
+		const userId = activeUserId;
 		if (!supabase || !eventId) return;
 
 		return subscribeToEventQueue({
@@ -441,6 +486,7 @@
 				onEntryUpdated={handleEntryUpdated}
 				onEntryLinkUpdated={handleEntryLinkUpdated}
 				onRefreshEntryLink={refreshEntryLink}
+				onRefreshSnapshot={refreshLiveQueueSnapshot}
 			/>
 		</div>
 	{:else if activeTab === 'ruang'}

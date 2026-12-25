@@ -50,6 +50,7 @@ function pickSingle<T>(value: T | T[] | null | undefined): T | null {
 }
 
 export const load: LayoutServerLoad = async ({ locals, cookies, depends }) => {
+	depends('supabase:auth');
 	depends('app:nav');
 	const { session, user } = await locals.safeGetSession();
 

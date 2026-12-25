@@ -22,13 +22,40 @@ export interface QueueSubscriptionOptions {
 const QUEUE_ENTRY_COLUMNS =
 	'id, event_id, user_id, number, display_name, status, room_id, checked_in_at, called_at, started_at, finished_at';
 
+const RECONNECT_BACKOFF_MS = [15_000, 30_000, 60_000] as const;
+
 let channelSequence = 0;
 
 /**
+ * Menghentikan dan mencabut channel Realtime secara tuntas agar `rejoinTimer` internal
+ * tidak terus mengirim `phx_join` setiap 2 detik atau menumpuk channel zombie.
+ */
+async function destroyChannel(
+	supabase: SupabaseClient<Database>,
+	target: RealtimeChannel | null
+): Promise<void> {
+	if (!target) return;
+	try {
+		const status = await supabase.removeChannel(target);
+		if (status !== 'ok') {
+			target.teardown();
+		}
+	} catch {
+		try {
+			target.teardown();
+		} catch {
+			// Abaikan jika channel sudah selesai dibersihkan.
+		}
+	}
+}
+
+/**
  * Berlangganan perubahan real-time tabel `public.queue_entries` untuk satu acara (`event_id`).
- * Jika koneksi Realtime gagal/timeout/terputus, otomatis beralih ke fallback polling berkala
- * (default 5 detik) dan berhenti polling kembali jika Realtime tersambung lagi.
- * Mengembalikan fungsi cleanup untuk membersihkan channel dan timer saat halaman ditutup.
+ * - Jika koneksi Realtime gagal/timeout/terputus, channel yang bermasalah segera dicabut
+ *   (mencegah `SocketJoinRateLimitReached` & `ChannelRateLimitReached`) dan aplikasi langsung
+ *   beralih ke fallback polling berkala 5 detik.
+ * - Mencoba menyambung kembali Realtime secara tenang (backoff 15s -> 30s -> 60s), atau segera
+ *   saat jaringan kembali online / tab kembali aktif (`visibilitychange`).
  */
 export function subscribeToEventQueue(options: QueueSubscriptionOptions): () => void {
 	const {
@@ -45,12 +72,13 @@ export function subscribeToEventQueue(options: QueueSubscriptionOptions): () => 
 
 	let stopped = false;
 	let currentMode: QueueConnectionMode = 'connecting';
-	let channel: RealtimeChannel | null = null;
+	let activeChannel: RealtimeChannel | null = null;
 	let pollTimer: ReturnType<typeof setInterval> | null = null;
 	let connectTimer: ReturnType<typeof setTimeout> | null = null;
+	let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+	let reconnectAttempts = 0;
+	let connectGeneration = 0;
 	let snapshotInFlight = false;
-
-	const uniqueChannelName = `${channelName}-${++channelSequence}`;
 
 	function setMode(nextMode: QueueConnectionMode) {
 		if (stopped || currentMode === nextMode) return;
@@ -62,6 +90,13 @@ export function subscribeToEventQueue(options: QueueSubscriptionOptions): () => 
 		if (connectTimer !== null) {
 			clearTimeout(connectTimer);
 			connectTimer = null;
+		}
+	}
+
+	function clearReconnectTimer() {
+		if (reconnectTimer !== null) {
+			clearTimeout(reconnectTimer);
+			reconnectTimer = null;
 		}
 	}
 
@@ -107,41 +142,76 @@ export function subscribeToEventQueue(options: QueueSubscriptionOptions): () => 
 		}, pollIntervalMs);
 	}
 
-	function handleOnline() {
-		if (!stopped) {
-			void fetchSnapshot(true);
+	function fallbackToPollingAndRetry(failedChannel: RealtimeChannel | null) {
+		if (stopped) return;
+		clearConnectTimer();
+
+		if (failedChannel && failedChannel === activeChannel) {
+			activeChannel = null;
+			void destroyChannel(supabase, failedChannel);
+		}
+
+		setMode('polling');
+		startPolling();
+
+		// Jadwalkan percobaan sambung ulang tenang dengan backoff eksponensial agar tidak memicu rate limit.
+		if (reconnectTimer === null && reconnectAttempts < RECONNECT_BACKOFF_MS.length) {
+			const delayMs = RECONNECT_BACKOFF_MS[reconnectAttempts];
+			reconnectAttempts += 1;
+			reconnectTimer = setTimeout(() => {
+				reconnectTimer = null;
+				if (!stopped && currentMode !== 'live') {
+					void openRealtimeChannel();
+				}
+			}, delayMs);
 		}
 	}
 
-	onConnectionChange('connecting');
+	async function openRealtimeChannel() {
+		if (stopped) return;
 
-	if (typeof window !== 'undefined') {
-		window.addEventListener('online', handleOnline);
-	}
+		const generation = ++connectGeneration;
+		clearConnectTimer();
+		clearReconnectTimer();
 
-	// Jika belum tersambung dalam batas waktu singkat, aktifkan fallback polling 5 detik
-	// sembari tetap membiarkan channel Realtime mencoba menyambung ulang.
-	connectTimer = setTimeout(() => {
-		if (!stopped && currentMode !== 'live') {
-			setMode('polling');
-			startPolling();
+		// Pastikan channel lama pada prefix yang sama sudah dibersihkan sebelum membuat yang baru
+		const previousChannel = activeChannel;
+		activeChannel = null;
+		if (previousChannel) {
+			await destroyChannel(supabase, previousChannel);
 		}
-	}, connectTimeoutMs);
 
-	void (async () => {
+		const staleDuplicates = supabase
+			.getChannels()
+			.filter((ch) => ch.topic.includes(channelName));
+		for (const stale of staleDuplicates) {
+			await destroyChannel(supabase, stale);
+		}
+
+		if (stopped || generation !== connectGeneration) return;
+
+		// Batas waktu sambung awal: jika lewat connectTimeoutMs belum SUBSCRIBED,
+		// cabut channel agar tidak membanjiri rejoin dan langsung nyalakan polling berkala.
+		connectTimer = setTimeout(() => {
+			if (!stopped && generation === connectGeneration && currentMode !== 'live') {
+				fallbackToPollingAndRetry(activeChannel);
+			}
+		}, connectTimeoutMs);
+
 		try {
 			const {
 				data: { session }
 			} = await supabase.auth.getSession();
 
-			if (stopped) return;
+			if (stopped || generation !== connectGeneration) return;
 
 			if (session?.access_token) {
 				await supabase.realtime.setAuth(session.access_token);
 			}
 
-			if (stopped) return;
+			if (stopped || generation !== connectGeneration) return;
 
+			const uniqueChannelName = `${channelName}-${++channelSequence}`;
 			const nextChannel = supabase
 				.channel(uniqueChannelName)
 				.on<QueueEntryRow>(
@@ -153,58 +223,92 @@ export function subscribeToEventQueue(options: QueueSubscriptionOptions): () => 
 						filter: `event_id=eq.${eventId}`
 					},
 					(payload) => {
-						if (stopped) return;
+						if (stopped || generation !== connectGeneration) return;
 						onRealtimePayload(payload);
 					}
 				)
 				.subscribe((status) => {
-					if (stopped) return;
+					if (stopped || generation !== connectGeneration) return;
 
 					if (status === 'SUBSCRIBED') {
 						clearConnectTimer();
+						clearReconnectTimer();
+						reconnectAttempts = 0;
 						stopPolling();
 						setMode('live');
 						// Sinkronisasi awal satu kali setelah SUBSCRIBED agar tidak ada perubahan yang terlewat
-						void fetchSnapshot(false);
+						void fetchSnapshot(true);
 					} else if (
 						status === 'CHANNEL_ERROR' ||
 						status === 'TIMED_OUT' ||
 						status === 'CLOSED'
 					) {
-						clearConnectTimer();
-						setMode('polling');
-						startPolling();
+						// Hanya tangani jika ini masih channel yang aktif (bukan penutupan saat teardown sengaja)
+						if (activeChannel === nextChannel) {
+							fallbackToPollingAndRetry(nextChannel);
+						}
 					}
 				});
 
-			if (stopped) {
-				void supabase.removeChannel(nextChannel);
+			if (stopped || generation !== connectGeneration) {
+				void destroyChannel(supabase, nextChannel);
 				return;
 			}
 
-			channel = nextChannel;
+			activeChannel = nextChannel;
 		} catch {
-			if (!stopped) {
-				clearConnectTimer();
-				setMode('polling');
-				startPolling();
+			if (!stopped && generation === connectGeneration) {
+				fallbackToPollingAndRetry(activeChannel);
 			}
 		}
-	})();
+	}
+
+	function handleOnline() {
+		if (stopped) return;
+		void fetchSnapshot(true);
+		if (currentMode !== 'live') {
+			reconnectAttempts = 0;
+			void openRealtimeChannel();
+		}
+	}
+
+	function handleVisibilityChange() {
+		if (stopped || typeof document === 'undefined' || document.hidden) return;
+		// Saat pengguna kembali dari aplikasi lain (mis. Google Meet di HP), langsung segarkan data
+		void fetchSnapshot(true);
+		if (currentMode !== 'live') {
+			reconnectAttempts = 0;
+			void openRealtimeChannel();
+		}
+	}
+
+	onConnectionChange('connecting');
+
+	if (typeof window !== 'undefined') {
+		window.addEventListener('online', handleOnline);
+	}
+	if (typeof document !== 'undefined') {
+		document.addEventListener('visibilitychange', handleVisibilityChange);
+	}
+
+	void openRealtimeChannel();
 
 	return () => {
 		stopped = true;
+		connectGeneration += 1;
 		clearConnectTimer();
+		clearReconnectTimer();
 		stopPolling();
 
 		if (typeof window !== 'undefined') {
 			window.removeEventListener('online', handleOnline);
 		}
-
-		if (channel) {
-			const toRemove = channel;
-			channel = null;
-			void supabase.removeChannel(toRemove);
+		if (typeof document !== 'undefined') {
+			document.removeEventListener('visibilitychange', handleVisibilityChange);
 		}
+
+		const toRemove = activeChannel;
+		activeChannel = null;
+		void destroyChannel(supabase, toRemove);
 	};
 }

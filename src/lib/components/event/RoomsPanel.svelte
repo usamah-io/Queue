@@ -218,9 +218,13 @@
 					<label class="field-label" for="new-room-link">Link Rapat Default (Opsional)</label>
 					<input
 						id="new-room-link"
-						type="url"
+						type="text"
+						inputmode="url"
+						autocapitalize="off"
+						autocomplete="off"
+						spellcheck="false"
 						class="input"
-						placeholder="https://meet.google.com/... atau https://us02web.zoom.us/j/..."
+						placeholder="meet.google.com/... atau https://us02web.zoom.us/j/..."
 						maxlength={500}
 						disabled={adding}
 						bind:value={newRoomLink}
@@ -284,9 +288,13 @@
 									</label>
 									<input
 										id="edit-room-link-{room.id}"
-										type="url"
+										type="text"
+										inputmode="url"
+										autocapitalize="off"
+										autocomplete="off"
+										spellcheck="false"
 										class="input"
-										placeholder="Kosongkan untuk menghapus link default"
+										placeholder="meet.google.com/... (kosongkan untuk hapus)"
 										maxlength={500}
 										disabled={savingEdit}
 										bind:value={editingLink}

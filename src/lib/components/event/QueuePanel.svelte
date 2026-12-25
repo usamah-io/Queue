@@ -65,6 +65,7 @@
 		onEntryUpdated: (entry: QueueEntryRow) => void;
 		onEntryLinkUpdated: (entryId: string, link: string) => void;
 		onRefreshEntryLink: (entryId: string) => Promise<void>;
+		onRefreshSnapshot: () => Promise<void>;
 	}
 
 	let {
@@ -76,7 +77,8 @@
 		connectionMode,
 		onEntryUpdated,
 		onEntryLinkUpdated,
-		onRefreshEntryLink
+		onRefreshEntryLink,
+		onRefreshSnapshot
 	}: Props = $props();
 
 	let selectedRoomId = $state('');
@@ -250,6 +252,7 @@
 
 			if (error) {
 				actionError = formatSupabaseError(error, 'Gagal memanggil peserta berikutnya.');
+				await onRefreshSnapshot();
 				return;
 			}
 
@@ -301,6 +304,8 @@
 
 			if (error) {
 				actionError = formatSupabaseError(error, 'Gagal memperbarui status peserta.');
+				// Segarkan daftar dari server agar status terbaru langsung tampil bila terjadi konflik/desinkronisasi
+				await onRefreshSnapshot();
 				return;
 			}
 
@@ -312,6 +317,8 @@
 					feedbackMessage = roomObj
 						? `Memanggil #${data.number} (${data.display_name}) ke ${roomObj.name}.`
 						: `Memanggil #${data.number} (${data.display_name}).`;
+				} else if (newStatus === 'in_progress') {
+					feedbackMessage = `Wawancara #${data.number} (${data.display_name}) dimulai.`;
 				} else if (newStatus === 'waiting') {
 					feedbackMessage = `#${data.number} (${data.display_name}) dikembalikan ke antrian dengan nomor asli.`;
 				} else if (newStatus === 'done') {
@@ -689,9 +696,13 @@
 										</label>
 										<input
 											id="meet-link-{entry.id}"
-											type="url"
+											type="text"
+											inputmode="url"
+											autocapitalize="off"
+											autocomplete="off"
+											spellcheck="false"
 											class="input link-input"
-											placeholder="https://meet.google.com/... atau https://us02web.zoom.us/j/..."
+											placeholder="meet.google.com/... atau https://us02web.zoom.us/j/..."
 											maxlength={500}
 											required
 											disabled={savingLinkEntryId === entry.id}

@@ -83,19 +83,46 @@
 	let initializedAlertState = false;
 	let lastFetchedRoomsEventKey: string | null = null;
 
+	// Kunci sinkronisasi berbasis referensi agar refresh auth di latar belakang
+	// tidak menimpa balik state antrian live peserta maupun memicu re-subscribe Realtime.
+	const supabaseClient = $derived(data.supabase);
+	const activeEventId = $derived(data.event?.id ?? null);
+	let syncedEntriesRef: QueueEntryRow[] | null = null;
+	let syncedRoomsRef: Array<{ id: string; name: string }> | null = null;
+	let syncedMyEntryId: string | null | undefined = undefined;
+	let syncedMeetLink: string | null | undefined = undefined;
+
 	$effect(() => {
 		const nextEventId = data.event?.id ?? null;
-		if (nextEventId !== trackedEventId) {
+		const eventChanged = nextEventId !== trackedEventId;
+
+		if (eventChanged) {
 			trackedEventId = nextEventId;
 			previousMyStatus = null;
 			lastAlertedCallKey = null;
 			initializedAlertState = false;
 			lastFetchedRoomsEventKey = null;
 		}
-		entries = sortQueueEntries(data.initialEntries);
-		rooms = data.rooms;
-		meetLink = data.initialMeetLink;
-		checkedInEntryId = data.initialMyEntryId;
+
+		if (eventChanged || data.initialEntries !== syncedEntriesRef) {
+			syncedEntriesRef = data.initialEntries;
+			entries = sortQueueEntries(data.initialEntries);
+		}
+
+		if (eventChanged || data.rooms !== syncedRoomsRef) {
+			syncedRoomsRef = data.rooms;
+			rooms = data.rooms;
+		}
+
+		if (eventChanged || data.initialMeetLink !== syncedMeetLink) {
+			syncedMeetLink = data.initialMeetLink;
+			meetLink = data.initialMeetLink;
+		}
+
+		if (eventChanged || data.initialMyEntryId !== syncedMyEntryId) {
+			syncedMyEntryId = data.initialMyEntryId;
+			checkedInEntryId = data.initialMyEntryId;
+		}
 	});
 
 	const myEntry = $derived(
@@ -235,8 +262,8 @@
 	// Sengaja hanya bergantung pada `checkedInEntryId` (bukan `myEntry` atau `entries`) agar
 	// pembaruan daftar antrian tidak pernah memicu teardown & re-subscribe berulang.
 	$effect(() => {
-		const supabase = data.supabase;
-		const eventId = data.event?.id;
+		const supabase = supabaseClient;
+		const eventId = activeEventId;
 		const entryId = checkedInEntryId;
 
 		if (!supabase || !eventId || !entryId) {
